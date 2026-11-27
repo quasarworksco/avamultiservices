@@ -1546,3 +1546,9 @@ html[data-tema="mono"] .card, html[data-tema="mono"] .fm-card { box-shadow: 0 1p
 .ads-svg svg { height: 180px; }
 html[data-tema="mono"] .cb-kpi { --k: #0a0a0a; --k-50: #f6f6f6; --k-l: #e8e8e8; --k-g: #0a0a0a; }
 @media (max-width: 960px) { .side-ap, .deco-banda { display: none; } }
+.waha-card .card-h h3 { display: inline-flex; align-items: center; gap: 6px; }
+.waha-card .card-h h3 .icon { color: #1f9d55; }
+.waha-card p { font-size: 13.5px; margin-bottom: 12px; }
+.waha-qr { display: grid; justify-items: center; gap: 12px; margin-top: 10px; text-align: left; }
+.waha-qr img { width: 260px; height: 260px; border-radius: 14px; border: 1px solid var(--line); background: #fff; padding: 8px; }
+.waha-pasos { display: grid; gap: 6px; margin-left: 18px; font-size: 13.5px; }

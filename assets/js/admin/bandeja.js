@@ -701,7 +701,7 @@
     var envioCard = el('div', { class: 'card', style: 'margin-top:14px' }, [
       el('div', { class: 'card-h' }, [el('h3', { class: 't', text: 'Envío automático de «Por enviar»' }), el('span', { class: 'switch' }, [envio, el('span')])]),
       el('p', { class: 'muted', text: integ.whatsapp
-        ? 'Encendido: cada 10 minutos el CRM envía solo los avisos pendientes por WhatsApp Business. Apagado: tú los revisas y tocas «Enviar». A quien no te haya escrito en 24 horas se le envía con la plantilla aprobada por Meta.'
+        ? (integ.waha ? 'Encendido: cada 10 minutos el CRM envía solos los avisos pendientes por WhatsApp, pocos a la vez y con pausas para cuidar el número. Apagado: tú los revisas y tocas «Enviar».' : 'Encendido: cada 10 minutos el CRM envía solo los avisos pendientes por WhatsApp Business. Apagado: tú los revisas y tocas «Enviar». A quien no te haya escrito en 24 horas se le envía con la plantilla aprobada por Meta.')
         : 'Se podrá encender cuando conectemos WhatsApp Business. Mientras tanto los avisos esperan en «Por enviar».' })
     ]);
     if (!integ.whatsapp) envio.disabled = true;

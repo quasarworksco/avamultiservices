@@ -10,7 +10,7 @@ const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.
 const VENTANA = 24 * 3600e3;
 
 // Claves de integración: primero los secretos de Supabase, si no las guardadas desde el panel (Vault).
-const NOMBRES = ['META_VERIFY_TOKEN', 'META_APP_SECRET', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'WHATSAPP_TEMPLATE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'];
+const NOMBRES = ['META_VERIFY_TOKEN', 'META_APP_SECRET', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'WHATSAPP_TEMPLATE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'WAHA_URL', 'WAHA_API_KEY', 'WAHA_SESSION'];
 let K: Record<string, string> = {};
 let kHora = 0;
 async function cargarClaves(db: any) {
@@ -19,9 +19,29 @@ async function cargarClaves(db: any) {
   const v = (data || {}) as Record<string, string>;
   const n: Record<string, string> = {};
   NOMBRES.forEach((x) => { n[x] = Deno.env.get(x) || v[x] || ''; });
+  n.WAHA_URL = n.WAHA_URL.replace(/\/+$/, '');
+  if (n.WAHA_URL && !/^https?:\/\//.test(n.WAHA_URL)) n.WAHA_URL = 'https://' + n.WAHA_URL;
+  n.WAHA_SESSION = n.WAHA_SESSION || 'default';
   K = n; kHora = Date.now(); pagTok = '';
   return K;
 }
+
+// WhatsApp por WAHA (servidor propio): si está configurado, los mensajes salen por ahí y no aplica la ventana de 24 h de Meta
+const wahaOn = () => !!(K.WAHA_URL && K.WAHA_API_KEY);
+const chatId = (to: string) => to.includes('@') ? to : ((d) => (d.length === 10 ? '1' + d : d) + '@c.us')((to || '').replace(/\D/g, ''));
+async function wahaPost(path: string, body: Record<string, unknown>): Promise<Envio> {
+  try {
+    const r = await fetch(K.WAHA_URL + path, { method: 'POST', headers: { 'X-Api-Key': K.WAHA_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: K.WAHA_SESSION, ...body }), signal: AbortSignal.timeout(25000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: 'WhatsApp (WAHA): ' + (j.message || j.error || 'error ' + r.status), codigo: String(r.status) };
+    return { ok: true, id: String(j.id?._serialized || j.id || j.key?.id || '') };
+  } catch (e) {
+    return { ok: false, error: (e as Error).name === 'TimeoutError' ? 'El servidor de WhatsApp (WAHA) no respondió.' : 'WhatsApp (WAHA): ' + (e as Error).message };
+  }
+}
+const wahaTexto = (to: string, texto: string) => wahaPost('/api/sendText', { chatId: chatId(to), text: texto });
+const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Token de la página: el guardado o, si no, se pide a Meta con el token del usuario del sistema
 let pagTok = '';
 async function tokenPagina(graph: string) {
@@ -49,7 +69,8 @@ const telWa = (s: string) => { const d = digitos(s); return d.length === 10 ? '1
 function estado() {
   const e = (k: string) => !!K[k];
   return {
-    whatsapp: e('WHATSAPP_TOKEN') && e('WHATSAPP_PHONE_ID'),
+    whatsapp: wahaOn() || (e('WHATSAPP_TOKEN') && e('WHATSAPP_PHONE_ID')),
+    waha: wahaOn(),
     meta: e('META_PAGE_TOKEN') || (e('META_PAGE_ID') && e('WHATSAPP_TOKEN')),
     webhook_meta: e('META_APP_SECRET') && e('META_VERIFY_TOKEN'),
     pagos: e('STRIPE_SECRET_KEY'),
@@ -94,6 +115,10 @@ async function enviarAdjunto(db: SupabaseClient, c: Record<string, any>, a: Adju
   const f = await db.storage.from('chat').createSignedUrl(a.path, 600);
   if (f.error || !f.data?.signedUrl) return { ok: false, error: 'No se encontró el archivo' };
   const url = f.data.signedUrl;
+  if (c.canal === 'whatsapp' && wahaOn()) {
+    const file = { url, mimetype: a.tipo, filename: a.nombre };
+    return esImagen(a.tipo) ? wahaPost('/api/sendImage', { chatId: chatId(c.contacto), file }) : wahaPost('/api/sendFile', { chatId: chatId(c.contacto), file });
+  }
   if (c.canal === 'whatsapp') {
     const tipo = esImagen(a.tipo) ? 'image' : 'document';
     return graph(`${K.WHATSAPP_PHONE_ID}/messages`, K.WHATSAPP_TOKEN, { messaging_product: 'whatsapp', to: telWa(c.contacto), type: tipo, [tipo]: tipo === 'image' ? { link: url } : { link: url, filename: a.nombre } });
@@ -116,8 +141,11 @@ async function enviarConversacion(db: SupabaseClient, convId: string, texto: str
   let r: Envio;
   if (c.canal === 'whatsapp') {
     if (!estado().whatsapp) return { ok: false, codigo: 'no_conectado', error: 'WhatsApp no está conectado' };
-    if (!abierta) return { ok: false, codigo: 'fuera_ventana', error: 'Pasaron más de 24 h desde su último mensaje' };
-    r = texto ? await waTexto(c.contacto, texto) : { ok: true };
+    if (wahaOn()) r = texto ? await wahaTexto(c.contacto, texto) : { ok: true };
+    else {
+      if (!abierta) return { ok: false, codigo: 'fuera_ventana', error: 'Pasaron más de 24 h desde su último mensaje' };
+      r = texto ? await waTexto(c.contacto, texto) : { ok: true };
+    }
   } else if (c.canal === 'messenger' || c.canal === 'instagram') {
     if (!estado().meta) return { ok: false, codigo: 'no_conectado', error: 'Instagram y Messenger no están conectados' };
     if (!abierta) return { ok: false, codigo: 'fuera_ventana', error: 'Pasaron más de 24 h desde su último mensaje' };
@@ -147,7 +175,7 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
   const { data: conv } = await db.from('conversaciones').select('id,ultimo_entrante_at').eq('canal', 'whatsapp').in('contacto', [tel, '1' + contacto, contacto]).order('ultimo_at', { ascending: false }).limit(1).maybeSingle();
   const abierta = conv?.ultimo_entrante_at && Date.now() - new Date(conv.ultimo_entrante_at).getTime() < VENTANA;
   const primerNombre = (m.nombre || '').split(' ')[0];
-  const r = abierta ? await waTexto(tel, m.texto) : await waPlantilla(tel, primerNombre, m.texto);
+  const r = wahaOn() ? await wahaTexto(tel, m.texto) : abierta ? await waTexto(tel, m.texto) : await waPlantilla(tel, primerNombre, m.texto);
   if (!r.ok) {
     const intentos = m.intentos + 1;
     await db.from('cola_mensajes').update({ intentos, error: (r.error || '').slice(0, 300), estado: intentos >= 3 ? 'error' : 'pendiente' }).eq('id', m.id);
@@ -179,9 +207,13 @@ Deno.serve(async (req) => {
   if (cron && dado === cron) {
     const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle();
     if (!aj?.valor?.envio_automatico || !estado().whatsapp) return json(req, 200, { enviados: 0, motivo: 'envío automático apagado o WhatsApp sin conectar' });
-    const { data: pend } = await db.from('cola_mensajes').select('id').eq('estado', 'pendiente').lte('programado_para', new Date().toISOString()).order('programado_para').limit(40);
+    // Con WAHA se envía a ritmo de persona (pocos por vez y con pausas) para cuidar el número
+    const { data: pend } = await db.from('cola_mensajes').select('id').eq('estado', 'pendiente').lte('programado_para', new Date().toISOString()).order('programado_para').limit(wahaOn() ? 12 : 40);
     let enviados = 0;
-    for (const p of pend || []) if ((await enviarCola(db, p.id, null)).ok) enviados++;
+    for (const p of pend || []) {
+      if (wahaOn() && enviados) await espera(4000 + Math.random() * 5000);
+      if ((await enviarCola(db, p.id, null)).ok) enviados++;
+    }
     return json(req, 200, { enviados });
   }
 
