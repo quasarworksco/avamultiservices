@@ -20,6 +20,69 @@
   ];
   var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático' };
 
+  /* ---------- WhatsApp por WAHA: estado del número y QR para vincularlo ---------- */
+  var EST_WAHA = { WORKING: ['completado', 'Conectado'], SCAN_QR_CODE: ['pendiente', 'Esperando QR'], STARTING: ['pendiente', 'Iniciando…'],
+    STOPPED: ['archivado', 'Apagado'], FAILED: ['cancelado', 'Desconectado'], SIN_SESION: ['archivado', 'Sin vincular'], SIN_CONEXION: ['cancelado', 'Servidor sin respuesta'] };
+  function waha(tipo) {
+    return sb.functions.invoke('waha', { body: { tipo: tipo } }).then(async function (r) {
+      if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } return { error: e.error || 'No se pudo hablar con el servidor de WhatsApp.' }; }
+      return r.data;
+    });
+  }
+  function tarjetaWaha() {
+    var card = el('div', { class: 'card waha-card' });
+    var pintar = async function (d) {
+      d = d || await waha('estado');
+      card.innerHTML = '';
+      var est = EST_WAHA[d.estado] || ['pendiente', d.estado || '—'];
+      card.appendChild(el('div', { class: 'card-h' }, [el('h3', { class: 't' }, [A.icon('i-whatsapp', 'icon-sm'), ' WhatsApp (WAHA)']),
+        d.configurado === false ? el('span', { class: 'pill pendiente', text: 'Por configurar' }) : el('span', { class: 'pill ' + est[0], text: est[1] })]));
+      if (d.configurado === false) {
+        card.appendChild(el('p', { class: 'muted', text: 'Pega abajo, en Claves de integración, la dirección del servidor y la clave API de WAHA. Luego vuelve aquí para vincular el número con el QR.' }));
+        return;
+      }
+      if (d.error) card.appendChild(el('div', { class: 'alert warn', style: 'margin-bottom:10px', text: d.error }));
+      if (d.estado === 'WORKING') {
+        card.appendChild(el('p', { class: 'muted', text: 'Los mensajes de WhatsApp entran a la Bandeja y salen desde el CRM con este número' + (d.numero ? ' (+' + d.numero + (d.nombre ? ' · ' + d.nombre : '') + ')' : '') + '. Lo que escribas desde el celular también queda registrado.' }));
+        if (A.puede('equipo')) card.appendChild(el('button', { class: 'link-btn danger', type: 'button', text: 'Desconectar este número', onclick: async function () {
+          if (!confirm('¿Desconectar el WhatsApp del CRM? Habrá que escanear el QR otra vez para volver a conectarlo.')) return;
+          pintar(await waha('desconectar'));
+        } }));
+        return;
+      }
+      card.appendChild(el('p', { class: 'muted', text: 'Vincula el WhatsApp de AVA: toca el botón, y en el celular abre WhatsApp → Dispositivos vinculados → Vincular un dispositivo y escanea el código.' }));
+      card.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { vincular(pintar); } }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: 'Vincular con QR' })]));
+    };
+    card.appendChild(el('div', { class: 'muted', text: 'Revisando WhatsApp…' }));
+    pintar();
+    return card;
+  }
+  // Muestra el QR y lo refresca hasta que el número quede conectado
+  function vincular(alTerminar) {
+    var caja = el('div', { class: 'waha-qr' }, [el('div', { class: 'muted', text: 'Preparando el código…' })]);
+    var vivo = true, t = null;
+    var m = A.modal({ titulo: 'Vincular WhatsApp', ok: 'Cerrar', campos: [], extra: caja, guardar: function () { vivo = false; } });
+    var bg = caja.closest('.modal');
+    async function paso(primero) {
+      if (!vivo || !document.body.contains(caja)) { vivo = false; return; }
+      var d = await waha(primero ? 'conectar' : 'qr');
+      if (primero && !d.error && d.estado !== 'WORKING') d = await waha('qr');
+      caja.innerHTML = '';
+      if (d.error) caja.appendChild(el('div', { class: 'alert warn', text: d.error }));
+      if (d.estado === 'WORKING') {
+        caja.appendChild(el('div', { class: 'alert ok' }, [A.icon('i-check', 'icon-sm'), el('span', { text: '¡Conectado' + (d.numero ? ' con +' + d.numero : '') + '! Ya puedes cerrar esta ventana.' })]));
+        vivo = false; if (alTerminar) alTerminar(d); return;
+      }
+      if (d.qr) caja.append(el('img', { src: d.qr, alt: 'Código QR de WhatsApp', width: 260, height: 260 }),
+        el('ol', { class: 'waha-pasos' }, ['Abre WhatsApp en el celular de AVA.', 'Toca ⋮ (o Configuración) → Dispositivos vinculados → Vincular un dispositivo.', 'Apunta la cámara a este código. Se renueva solo cada pocos segundos.'].map(function (x) { return el('li', { text: x }); })));
+      else if (!d.error) caja.appendChild(el('div', { class: 'muted', text: 'Iniciando WhatsApp en el servidor… (' + (EST_WAHA[d.estado] || [0, d.estado])[1] + ')' }));
+      t = setTimeout(function () { paso(false); }, 4000);
+    }
+    paso(true);
+    if (bg) { var obs = new MutationObserver(function () { if (!document.body.contains(caja)) { obs.disconnect(); vivo = false; clearTimeout(t); if (alTerminar) waha('estado').then(alTerminar); } }); obs.observe(document.body, { childList: true }); }
+    return m;
+  }
+
   A.vista('ajustes', {
     permiso: 'equipo',
     render: async function (cont) {
@@ -115,6 +178,8 @@
         ['WHATSAPP_PHONE_ID', 'Phone number ID de WhatsApp', 'App → WhatsApp → Configuración de la API (número largo, no el teléfono)'],
         ['META_PAGE_ID', 'ID de la página de Facebook', 'Página de AVA → Información → Identificador'],
         ['WHATSAPP_TEMPLATE', 'Nombre de la plantilla de avisos (opcional)', 'Si no se llena se usa «aviso_ava»'],
+        ['WAHA_URL', 'Dirección del servidor de WhatsApp (WAHA)', 'Por ejemplo https://waha.avamultiservices.com'],
+        ['WAHA_API_KEY', 'Clave API de WAHA', 'La que mostró el instalador al final (también: sudo cat /opt/waha/.env)'],
         ['META_AD_ACCOUNT_ID', 'ID de la cuenta publicitaria de Meta', 'Configuración del negocio → Cuentas publicitarias → el número de la cuenta (sin «act_»). Activa la sección Meta Ads'],
         ['META_ADS_TOKEN', 'Token de Meta Ads (opcional)', 'Token del usuario del sistema con ads_read y ads_management. Si el de WhatsApp ya tiene esos permisos, déjalo vacío'],
         ['STRIPE_SECRET_KEY', 'Clave secreta de Stripe', 'dashboard.stripe.com → Developers → API keys → Secret key (sk_live_…) o una Restricted key (rk_live_…)'],
@@ -130,7 +195,7 @@
         el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Stripe y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
       var cfgClaves = (await sb.rpc('claves_configuradas')).data || {};
       CLAVES.forEach(function (c) {
-        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' || c[0] === 'META_AD_ACCOUNT_ID' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
+        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' || c[0] === 'META_AD_ACCOUNT_ID' || c[0] === 'WAHA_URL' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
         var pill = el('span', { class: 'pill ' + (cfgClaves[c[0]] ? 'completado' : 'pendiente'), text: cfgClaves[c[0]] ? 'Guardada' : 'Falta' });
         claveCard.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [
           el('label', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' }, [el('span', { text: c[1] }), pill]),
@@ -153,7 +218,8 @@
           el('button', { class: 'mini-btn', type: 'button', text: 'Generar Franchise Tax ' + new Date().getFullYear(), onclick: async function () { if (!confirm('¿Crear los casos de Franchise Tax ' + new Date().getFullYear() + ' para tus clientes con LLC?')) return; var r = await sb.rpc('generar_franchise_tax', { p_anio: new Date().getFullYear() }); A.toast(r.error ? 'No se pudo.' : r.data + ' casos creados.', r.error ? 'error' : ''); } })
         ])]);
 
-      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [intCard, claveCard, autoCard])]));
+      var wahaCard = tarjetaWaha();
+      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [wahaCard, intCard, claveCard, autoCard])]));
     }
   });
 })();
