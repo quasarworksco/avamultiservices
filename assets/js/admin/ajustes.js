@@ -115,6 +115,8 @@
         ['WHATSAPP_PHONE_ID', 'Phone number ID de WhatsApp', 'App → WhatsApp → Configuración de la API (número largo, no el teléfono)'],
         ['META_PAGE_ID', 'ID de la página de Facebook', 'Página de AVA → Información → Identificador'],
         ['WHATSAPP_TEMPLATE', 'Nombre de la plantilla de avisos (opcional)', 'Si no se llena se usa «aviso_ava»'],
+        ['META_AD_ACCOUNT_ID', 'ID de la cuenta publicitaria de Meta', 'Configuración del negocio → Cuentas publicitarias → el número de la cuenta (sin «act_»). Activa la sección Meta Ads'],
+        ['META_ADS_TOKEN', 'Token de Meta Ads (opcional)', 'Token del usuario del sistema con ads_read y ads_management. Si el de WhatsApp ya tiene esos permisos, déjalo vacío'],
         ['STRIPE_SECRET_KEY', 'Clave secreta de Stripe', 'dashboard.stripe.com → Developers → API keys → Secret key (sk_live_…) o una Restricted key (rk_live_…)'],
         ['STRIPE_WEBHOOK_SECRET', 'Signing secret del webhook de Stripe', 'dashboard.stripe.com → Developers → Webhooks → tu endpoint → Signing secret (whsec_…)'],
         ['GROQ_API_KEY', 'Clave de Groq (IA gratuita)', 'console.groq.com → API Keys (gsk_…)'],
@@ -128,7 +130,7 @@
         el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Stripe y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
       var cfgClaves = (await sb.rpc('claves_configuradas')).data || {};
       CLAVES.forEach(function (c) {
-        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
+        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' || c[0] === 'META_AD_ACCOUNT_ID' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
         var pill = el('span', { class: 'pill ' + (cfgClaves[c[0]] ? 'completado' : 'pendiente'), text: cfgClaves[c[0]] ? 'Guardada' : 'Falta' });
         claveCard.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [
           el('label', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' }, [el('span', { text: c[1] }), pill]),
