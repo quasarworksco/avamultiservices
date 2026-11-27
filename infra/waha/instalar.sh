@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala WAHA (WhatsApp HTTP API) para el CRM de AVA en un servidor Ubuntu (por ejemplo, la e2-micro gratis de Google Cloud).
+# Instala WAHA (WhatsApp HTTP API) para el CRM de AVA en un servidor Ubuntu (por ejemplo, la e2-micro gratis de Google Cloud). Usa el motor NOWEB: GOWS no alcanza a arrancar a tiempo en una máquina tan pequeña.
 # Deja WAHA detrás de Caddy con HTTPS automático en el dominio que se le pase.
 # Uso:  sudo bash instalar.sh waha.avamultiservices.com
 set -euo pipefail
@@ -27,7 +27,7 @@ WAHA_DASHBOARD_USERNAME=admin
 WAHA_DASHBOARD_PASSWORD=$PASS
 WHATSAPP_SWAGGER_USERNAME=admin
 WHATSAPP_SWAGGER_PASSWORD=$PASS
-WHATSAPP_DEFAULT_ENGINE=GOWS
+WHATSAPP_DEFAULT_ENGINE=NOWEB
 WAHA_PRINT_QR=False
 TZ=America/Chicago
 EOF
