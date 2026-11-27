@@ -1,8 +1,8 @@
 // Envía mensajes de AVA por WhatsApp Business, Messenger o Instagram.
 // - Desde el panel (usuario con permiso «mensajes»): { conversacion_id, texto, adjunto? } o { cola_id }.
 //   adjunto = { path, nombre, tipo } de un archivo ya subido al bucket «chat» en la carpeta de la conversación.
-// - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo facturas, recibos
-//   y recordatorios de pago o cita, en horario de oficina, pocos por vez y uno por cliente al día.
+// - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo recibos y
+//   recordatorios de cita, en horario de oficina, pocos por vez y uno por cliente al día. Los cobros nunca salen solos.
 // - { estado: true }: dice qué integraciones están conectadas (sin mostrar claves).
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -10,7 +10,9 @@ const GRAPH = 'https://graph.facebook.com/' + (Deno.env.get('META_GRAPH_VERSION'
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
 const VENTANA = 24 * 3600e3;
 // Envío automático: tipos permitidos y cuántos por ronda (el cron corre cada 10 minutos)
-const TIPOS_AUTO = ['factura_nueva', 'recibo', 'recordatorio_factura', 'recordatorio_pago', 'recordatorio_cita'];
+// Los cobros NUNCA salen solos: esperan en la cola a que alguien los apruebe.
+const TIPOS_AUTO = ['recibo', 'recordatorio_cita'];
+const COBROS = ['factura_nueva', 'recordatorio_factura', 'recordatorio_pago', 'cobro_atrasado'];
 const POR_RONDA = 3;
 
 // Claves de integración: primero los secretos de Supabase, si no las guardadas desde el panel (Vault).
@@ -166,6 +168,16 @@ async function enviarConversacion(db: SupabaseClient, convId: string, texto: str
   return r;
 }
 
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+async function cobroInvalido(db: SupabaseClient, m: Record<string, any>): Promise<string | null> {
+  const id = String(m.clave_unica || '').match(UUID)?.[0];
+  if (!id || !/^(fac|facenv|facnueva|atrasado):/.test(m.clave_unica || '')) return null;
+  const { data: f } = await db.from('facturas').select('estado,pago_id').eq('id', id).maybeSingle();
+  if (!f) return 'La factura ya no existe';
+  if (f.estado !== 'pendiente' || f.pago_id) return 'La factura ya está ' + (f.estado === 'pendiente' ? 'pagada' : f.estado);
+  return null;
+}
+
 async function enviarCola(db: SupabaseClient, colaId: string, autor: string | null): Promise<Envio> {
   const { data: m } = await db.from('cola_mensajes').select('*').eq('id', colaId).eq('estado', 'pendiente').maybeSingle();
   if (!m) return { ok: false, error: 'Mensaje no encontrado o ya enviado' };
@@ -174,6 +186,16 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
   if (tel.length < 10) {
     await db.from('cola_mensajes').update({ estado: 'error', error: 'Teléfono inválido', intentos: m.intentos + 1 }).eq('id', m.id);
     return { ok: false, error: 'Teléfono inválido' };
+  }
+  // Cobros: se revisa la factura justo antes de enviar. Si ya está pagada o cancelada, el aviso se cancela.
+  if (COBROS.includes(m.tipo)) {
+    if (!autor) return { ok: false, codigo: 'requiere_aprobacion', error: 'Los cobros no se envían solos: necesitan aprobación' };
+    const motivo = await cobroInvalido(db, m);
+    if (motivo) {
+      await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivo }).eq('id', m.id);
+      await db.from('integraciones_eventos').insert({ fuente: 'cola', tipo: m.tipo, ok: false, detalle: 'No se envió el cobro a ' + (m.nombre || '') + ': ' + motivo });
+      return { ok: false, codigo: 'cobro_invalido', error: motivo };
+    }
   }
   const contacto = tel.length === 10 ? tel : tel.slice(-10);
   const { data: conv } = await db.from('conversaciones').select('id,ultimo_entrante_at').eq('canal', 'whatsapp').in('contacto', [tel, '1' + contacto, contacto]).order('ultimo_at', { ascending: false }).limit(1).maybeSingle();
@@ -212,8 +234,8 @@ Deno.serve(async (req) => {
     const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle();
     const cfg = aj?.valor || {};
     if (!cfg.envio_automatico || !estado().whatsapp) return json(req, 200, { enviados: 0, motivo: 'envío automático apagado o WhatsApp sin conectar' });
-    // Solo se envían solos los avisos de cobro y citas (facturas, recibos, recordatorios). Lo demás espera en la cola a que alguien lo revise.
-    const tipos: string[] = Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO;
+    // Solo salen solos recibos y recordatorios de cita. Los cobros y todo lo demás esperan en la cola a que alguien los apruebe.
+    const tipos: string[] = (Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO).filter((t: string) => !COBROS.includes(t));
     // Horario de oficina de Dallas: lunes a sábado de 9 a. m. a 7 p. m.
     const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' }));
     if (ahora.getDay() === 0 || ahora.getHours() < 9 || ahora.getHours() >= 19) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
