@@ -96,9 +96,13 @@ async function descargar(url: string, nombre: string, tipo?: string): Promise<Ar
 }
 const etiqueta = (t: string) => /^image\//.test(t) ? '[Foto]' : /^audio\//.test(t) ? '[Nota de voz]' : /^video\//.test(t) ? '[Video]' : '[Archivo]';
 
-// WhatsApp a veces identifica a la persona con un «LID» en vez del número: se le pide a WAHA el número real
-async function numeroDe(chat: string) {
-  if (chat.endsWith('@c.us') || chat.endsWith('@s.whatsapp.net')) return digitos(chat.split('@')[0]);
+// WhatsApp a veces identifica a la persona con un «LID» (código interno) en vez del número.
+// El número real viene en _data.key.remoteJidAlt; si no, se le pregunta a WAHA.
+const esTel = (j: string) => /@(c\.us|s\.whatsapp\.net)$/.test(j || '');
+async function numeroDe(chat: string, p: Record<string, any> = {}) {
+  if (esTel(chat)) return digitos(chat.split('@')[0]);
+  const k = p._data?.key || {};
+  for (const alt of [k.remoteJidAlt, k.senderPn, k.participantAlt, p._data?.senderPn]) if (esTel(String(alt || ''))) return digitos(String(alt).split('@')[0]);
   if (chat.endsWith('@lid')) {
     try { const j = await wahaJson(`/api/${K.WAHA_SESSION}/lids/${encodeURIComponent(chat)}`); if (j?.pn) return digitos(String(j.pn).split('@')[0]); } catch (_) { /* */ }
     return chat; // se guarda tal cual y se le puede responder igual
@@ -110,8 +114,10 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
   const fromMe = !!p.fromMe;
   const chat = String(fromMe ? p.to : p.from || '');
   if (!chat || /@(g\.us|broadcast|newsletter)$/.test(chat) || chat === 'status@broadcast') return; // grupos y estados no van al CRM
-  const contacto = await numeroDe(chat);
+  const contacto = await numeroDe(chat, p);
   if (!contacto) return;
+  // Si antes llegó con el código interno, esa conversación pasa al número real
+  if (chat.endsWith('@lid') && !contacto.includes('@')) await unirLid(db, chat, contacto);
   const externo = String(p.id || '');
   if (!externo) return;
   const { data: ya } = await db.from('mensajes_chat').select('id').eq('externo_id', externo).maybeSingle();
@@ -133,7 +139,7 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
     const c = await clientePorTelefono(db, contacto);
     if (c) { clienteId = c.id; nombreCliente = [c.nombre, c.apellidos].filter(Boolean).join(' '); }
   }
-  const nombre = fromMe ? null : (p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null);
+  const nombre = fromMe ? null : (p._data?.pushName || p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null);
   const fila: Record<string, unknown> = {
     canal: 'whatsapp', contacto: prev?.contacto || (contacto.includes('@') ? contacto : (contacto.length === 10 ? '1' + contacto : contacto)),
     nombre: (prev?.nombre || nombreCliente || nombre || null)?.slice(0, 120) || null, cliente_id: clienteId,
@@ -146,7 +152,7 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
       .gte('created_at', new Date(Date.now() - 5 * 60e3).toISOString()).limit(1);
     if (eco?.length) { if (!eco[0].externo_id) await db.from('mensajes_chat').update({ externo_id: externo }).eq('id', eco[0].id); return; }
   }
-  const { data: conv, error } = await db.from('conversaciones').upsert(fila, { onConflict: 'canal,contacto' }).select('id,auto_fuera_at').single();
+  const { data: conv, error } = await db.from('conversaciones').upsert(fila, { onConflict: 'canal,contacto' }).select('id,auto_fuera_at,cliente_id').single();
   if (error || !conv) throw new Error('conversación: ' + (error?.message || ''));
   const adjuntos: Record<string, unknown>[] = [];
   for (const a of archivos) {
@@ -158,9 +164,49 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
     estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos });
   if (ins.error) { if (ins.error.code === '23505') return; throw new Error('mensaje: ' + ins.error.message); }
   if (!fromMe) {
-    await respuestaFueraDeHorario(db, conv, contacto);
+    // La respuesta automática se envía en segundo plano para no demorar el webhook
+    const auto = respuestaFueraDeHorario(db, conv, contacto).catch(() => null);
+    // @ts-ignore EdgeRuntime existe en Supabase
+    if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(auto); else await auto;
     await pedirAnalisis(db, conv.id);
   }
+}
+
+// Une la conversación guardada con el código interno (LID) a la del número real
+const telContacto = (t: string) => t.length === 10 ? '1' + t : t;
+async function unirLid(db: SupabaseClient, lid: string, tel: string) {
+  const { data: vieja } = await db.from('conversaciones').select('id,nombre,cliente_id,no_leidos').eq('canal', 'whatsapp').eq('contacto', lid).maybeSingle();
+  if (!vieja) return;
+  const posibles = [tel, ultimos10(tel), '1' + ultimos10(tel)];
+  const { data: buena } = await db.from('conversaciones').select('id,nombre,cliente_id,no_leidos').eq('canal', 'whatsapp').in('contacto', posibles).limit(1).maybeSingle();
+  if (buena) {
+    await db.from('mensajes_chat').update({ conversacion_id: buena.id }).eq('conversacion_id', vieja.id);
+    await db.from('conversaciones').update({ nombre: buena.nombre || vieja.nombre, cliente_id: buena.cliente_id || vieja.cliente_id, no_leidos: (buena.no_leidos || 0) + (vieja.no_leidos || 0) }).eq('id', buena.id);
+    await db.from('conversaciones').delete().eq('id', vieja.id);
+  } else {
+    const c = vieja.cliente_id ? null : await clientePorTelefono(db, tel);
+    await db.from('conversaciones').update({ contacto: telContacto(tel), cliente_id: vieja.cliente_id || c?.id || null,
+      nombre: vieja.nombre || (c ? [c.nombre, c.apellidos].filter(Boolean).join(' ') : null) }).eq('id', vieja.id);
+  }
+}
+// Repara las conversaciones que entraron con código interno: busca su número y nombre en el último mensaje
+async function repararLids(db: SupabaseClient) {
+  const { data: lids } = await db.from('conversaciones').select('id,contacto,nombre').eq('canal', 'whatsapp').like('contacto', '%@lid').limit(200);
+  let hechos = 0;
+  for (const c of lids || []) {
+    try {
+      const ms = await wahaJson(`/api/${K.WAHA_SESSION}/chats/${encodeURIComponent(c.contacto)}/messages?limit=10&downloadMedia=false`);
+      let tel = '', nombre = '';
+      for (const m of ms || []) {
+        const k = m._data?.key || {};
+        if (!tel) for (const alt of [k.remoteJidAlt, k.senderPn]) if (esTel(String(alt || ''))) { tel = digitos(String(alt).split('@')[0]); break; }
+        if (!nombre && !m.fromMe && m._data?.pushName) nombre = m._data.pushName;
+      }
+      if (nombre && !c.nombre) await db.from('conversaciones').update({ nombre: String(nombre).slice(0, 120) }).eq('id', c.id);
+      if (tel) { await unirLid(db, c.contacto, tel); hechos++; }
+    } catch (_) { /* sigue con la siguiente */ }
+  }
+  return hechos;
 }
 
 // La IA (si está conectada) analiza la conversación en segundo plano
@@ -185,18 +231,41 @@ function fueraDeHorario(horario: Record<string, string[]> | undefined) {
   const [a, b] = h.map((x) => { const [hh, mm] = x.split(':').map(Number); return hh * 60 + mm; });
   return min < a || min >= b;
 }
-async function respuestaFueraDeHorario(db: SupabaseClient, conv: { id: string; auto_fuera_at: string | null }, contacto: string) {
+// Solo a números que no son clientes ni han hablado antes con la oficina, una vez cada 12 h,
+// y con una pausa de persona: marca como leído, «escribiendo…» unos segundos y luego responde.
+async function respuestaFueraDeHorario(db: SupabaseClient, conv: { id: string; auto_fuera_at: string | null; cliente_id: string | null }, contacto: string) {
   const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle();
   const cfg = aj?.valor?.fuera_horario;
   if (!cfg?.activo || !cfg.mensaje || !fueraDeHorario(cfg.horario)) return;
   if (conv.auto_fuera_at && Date.now() - new Date(conv.auto_fuera_at).getTime() < 12 * 3600e3) return;
-  const chatId = contacto.includes('@') ? contacto : (contacto.length === 10 ? '1' + contacto : contacto) + '@c.us';
-  const r = await waha('/api/sendText', 'POST', { session: K.WAHA_SESSION, chatId, text: cfg.mensaje });
-  if (!r.ok) return;
-  const j = await r.json().catch(() => ({}));
-  await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: 'saliente', texto: String(cfg.mensaje).slice(0, 4000), automatico: true, estado: 'enviado', externo_id: j.id?._serialized || j.id || null });
+  if (cfg.solo_desconocidos !== false) {
+    if (conv.cliente_id) return;
+    const { count } = await db.from('mensajes_chat').select('id', { count: 'exact', head: true }).eq('conversacion_id', conv.id).eq('direccion', 'saliente').eq('automatico', false);
+    if (count) return;
+  }
+  // Se marca ya para que dos mensajes seguidos no disparen dos respuestas
   await db.from('conversaciones').update({ auto_fuera_at: new Date().toISOString() }).eq('id', conv.id);
+  const chatId = contacto.includes('@') ? contacto : (contacto.length === 10 ? '1' + contacto : contacto) + '@c.us';
+  const session = K.WAHA_SESSION;
+  await pausa(1500 + Math.random() * 2000);
+  await waha('/api/sendSeen', 'POST', { session, chatId }).catch(() => null);
+  await waha('/api/startTyping', 'POST', { session, chatId }).catch(() => null);
+  await pausa(3000 + Math.random() * 4000);
+  await waha('/api/stopTyping', 'POST', { session, chatId }).catch(() => null);
+  // Se guarda antes de enviar para que el eco de WhatsApp lo reconozca y no lo duplique
+  const texto = String(cfg.mensaje).slice(0, 4000);
+  const { data: fila } = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: 'saliente', texto, automatico: true, estado: 'enviado' }).select('id').single();
+  const r = await waha('/api/sendText', 'POST', { session, chatId, text: cfg.mensaje });
+  if (!r.ok) {
+    if (fila) await db.from('mensajes_chat').delete().eq('id', fila.id);
+    await db.from('conversaciones').update({ auto_fuera_at: conv.auto_fuera_at }).eq('id', conv.id);
+    return;
+  }
+  const j = await r.json().catch(() => ({}));
+  const ext = j.id?._serialized || j.id || null;
+  if (fila && ext) await db.from('mensajes_chat').update({ externo_id: ext }).eq('id', fila.id).is('externo_id', null);
 }
+const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- Sesión: conectar con QR ---------- */
 async function configurar() {
@@ -258,6 +327,15 @@ Deno.serve(async (req) => {
     return new Response('ok', { status: 200 });
   }
 
+  // Mantenimiento con la clave del cron
+  const dado = req.headers.get('x-cron-secret');
+  if (dado && conectado() && dado === (await db.rpc('cron_secreto')).data) {
+    let b0: Record<string, any> = {};
+    try { b0 = await req.json(); } catch (_) { /* */ }
+    if (b0.tipo === 'reparar') return json(req, 200, { reparados: await repararLids(db) });
+    return json(req, 200, await estado());
+  }
+
   // Panel
   const comoUsuario = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') || '' } }, auth: { persistSession: false } });
   const [{ data: u }, { data: p1 }, { data: p2 }] = await Promise.all([comoUsuario.auth.getUser(), comoUsuario.rpc('puede', { modulo: 'equipo' }), comoUsuario.rpc('puede', { modulo: 'mensajes' })]);
@@ -267,6 +345,7 @@ Deno.serve(async (req) => {
   let b: Record<string, any> = {};
   try { b = await req.json(); } catch (_) { /* */ }
   try {
+    if (b.tipo === 'reparar') return json(req, 200, { reparados: await repararLids(db) });
     if (b.tipo === 'conectar') { await configurar(); return json(req, 200, { configurado: true, ...(await estado()) }); }
     if (b.tipo === 'qr') { const e = await estado(); return json(req, 200, { configurado: true, ...e, qr: e.estado === 'SCAN_QR_CODE' ? await qr() : null }); }
     if (b.tipo === 'desconectar') {

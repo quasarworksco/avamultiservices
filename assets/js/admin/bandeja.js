@@ -340,7 +340,7 @@
     // Meta solo deja responder con texto libre dentro de las 24 h siguientes al último mensaje del cliente
     var horas = c.ultimo_entrante_at ? (Date.now() - new Date(c.ultimo_entrante_at).getTime()) / 3600e3 : null;
     var cerrada = directo && c.canal !== 'whatsapp' && horas !== null && horas > 24;
-    var txt = el('textarea', { class: 'input', rows: 1, placeholder: 'Escribe por ' + (CANAL[c.canal] || CANAL.sms).n + '…  (Ctrl + Enter envía)', maxlength: 4000 });
+    var txt = el('textarea', { class: 'input', rows: 1, placeholder: 'Escribe un mensaje', title: 'Enter envía · Shift + Enter hace una nueva línea', maxlength: 4000 });
     txt.value = borrador;
     // Crece con el texto (hasta unas 7 líneas) sin quitarle espacio al chat
     function crecer() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight + 2, 170) + 'px'; }
@@ -404,8 +404,13 @@
         sb.from('mensajes_chat').insert({ conversacion_id: c.id, direccion: 'saliente', texto: t }),
         sb.from('conversaciones').update({ ultimo_texto: t.slice(0, 200), ultimo_at: new Date().toISOString() }).eq('id', c.id)
       ]).then(function (x) { if (x[0].error) A.toast('No se pudo guardar el mensaje en el CRM.', 'error'); });
-    }, title: cerrada ? 'Responder en Meta Business Suite' : directo ? 'Enviar por ' + (CANAL[c.canal] || CANAL.sms).n + ' (Ctrl + Enter)' : c.canal === 'whatsapp' ? 'Abrir tu WhatsApp con el mensaje listo' : 'Registrar la respuesta en el CRM' }, [logo(c.canal, 'icon-sm'), el('span', { text: cerrada ? 'Abrir Meta' : directo || c.canal === 'whatsapp' ? 'Enviar' : 'Registrar' })]);
-    txt.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); enviar.click(); } });
+    }, title: cerrada ? 'Responder en Meta Business Suite' : directo ? 'Enviar por ' + (CANAL[c.canal] || CANAL.sms).n + ' (Enter)' : c.canal === 'whatsapp' ? 'Abrir tu WhatsApp con el mensaje listo' : 'Registrar la respuesta en el CRM' }, [logo(c.canal, 'icon-sm'), el('span', { text: cerrada ? 'Abrir Meta' : directo || c.canal === 'whatsapp' ? 'Enviar' : 'Registrar' })]);
+    // Como en WhatsApp: Enter envía y Shift + Enter hace un salto de línea (en el celular, Enter sigue siendo salto de línea)
+    txt.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey) return;
+      if (!(e.ctrlKey || e.metaKey) && matchMedia('(pointer: coarse)').matches) return;
+      e.preventDefault(); if (!enviar.disabled) enviar.click();
+    });
     dst.appendChild(el('div', { class: 'chat-f' }, [
       cerrada ? el('div', { class: 'alert warn chat-aviso', title: 'Contéstale desde Meta Business Suite (el botón la abre) o espera a que vuelva a escribir.' }, [A.icon('i-alert', 'icon-sm'), 'Pasaron más de 24 h desde su último mensaje: Meta no deja responder desde el CRM. Contesta en Meta Business Suite.']) : null,
       cajaIA(c, txt, integ, crecer), chips, previa, archivo,

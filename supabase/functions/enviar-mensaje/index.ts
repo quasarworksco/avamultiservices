@@ -1,13 +1,17 @@
 // Envía mensajes de AVA por WhatsApp Business, Messenger o Instagram.
 // - Desde el panel (usuario con permiso «mensajes»): { conversacion_id, texto, adjunto? } o { cola_id }.
 //   adjunto = { path, nombre, tipo } de un archivo ya subido al bucket «chat» en la carpeta de la conversación.
-// - Desde el cron (cabecera x-cron-secret): envía la cola pendiente si el envío automático está activado.
+// - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo facturas, recibos
+//   y recordatorios de pago o cita, en horario de oficina, pocos por vez y uno por cliente al día.
 // - { estado: true }: dice qué integraciones están conectadas (sin mostrar claves).
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
 const GRAPH = 'https://graph.facebook.com/' + (Deno.env.get('META_GRAPH_VERSION') || 'v23.0');
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
 const VENTANA = 24 * 3600e3;
+// Envío automático: tipos permitidos y cuántos por ronda (el cron corre cada 10 minutos)
+const TIPOS_AUTO = ['factura_nueva', 'recibo', 'recordatorio_factura', 'recordatorio_pago', 'recordatorio_cita'];
+const POR_RONDA = 3;
 
 // Claves de integración: primero los secretos de Supabase, si no las guardadas desde el panel (Vault).
 const NOMBRES = ['META_VERIFY_TOKEN', 'META_APP_SECRET', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'WHATSAPP_TEMPLATE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'WAHA_URL', 'WAHA_API_KEY', 'WAHA_SESSION'];
@@ -206,13 +210,29 @@ Deno.serve(async (req) => {
   const cron = dado ? (await db.rpc('cron_secreto')).data : null;
   if (cron && dado === cron) {
     const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle();
-    if (!aj?.valor?.envio_automatico || !estado().whatsapp) return json(req, 200, { enviados: 0, motivo: 'envío automático apagado o WhatsApp sin conectar' });
-    // Con WAHA se envía a ritmo de persona (pocos por vez y con pausas) para cuidar el número
-    const { data: pend } = await db.from('cola_mensajes').select('id').eq('estado', 'pendiente').lte('programado_para', new Date().toISOString()).order('programado_para').limit(wahaOn() ? 12 : 40);
+    const cfg = aj?.valor || {};
+    if (!cfg.envio_automatico || !estado().whatsapp) return json(req, 200, { enviados: 0, motivo: 'envío automático apagado o WhatsApp sin conectar' });
+    // Solo se envían solos los avisos de cobro y citas (facturas, recibos, recordatorios). Lo demás espera en la cola a que alguien lo revise.
+    const tipos: string[] = Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO;
+    // Horario de oficina de Dallas: lunes a sábado de 9 a. m. a 7 p. m.
+    const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' }));
+    if (ahora.getDay() === 0 || ahora.getHours() < 9 || ahora.getHours() >= 19) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
+    // Lo que se quedó más de 24 h sin enviar ya no se manda (evita avisos viejos o atrasados)
+    const limite = new Date(Date.now() - 24 * 3600e3).toISOString();
+    await db.from('cola_mensajes').update({ estado: 'cancelado', error: 'Vencido: no se envió a tiempo' }).eq('estado', 'pendiente').in('tipo', tipos).lt('programado_para', limite);
+    const { data: pend } = await db.from('cola_mensajes').select('id,telefono').eq('estado', 'pendiente').in('tipo', tipos)
+      .gte('programado_para', limite).lte('programado_para', new Date().toISOString()).order('programado_para').limit(20);
+    // Máximo un aviso automático por cliente al día
+    const hoy = new Date(Date.now() - 20 * 3600e3).toISOString();
+    const { data: recientes } = await db.from('cola_mensajes').select('telefono').eq('estado', 'enviado').in('tipo', tipos).gte('enviado_at', hoy);
+    const ya = new Set((recientes || []).map((r: any) => digitos(r.telefono).slice(-10)));
     let enviados = 0;
     for (const p of pend || []) {
-      if (wahaOn() && enviados) await espera(4000 + Math.random() * 5000);
-      if ((await enviarCola(db, p.id, null)).ok) enviados++;
+      if (enviados >= POR_RONDA) break;
+      const tel = digitos(p.telefono).slice(-10);
+      if (ya.has(tel)) continue;
+      if (enviados) await espera(20000 + Math.random() * 20000); // pausa de persona entre mensajes
+      if ((await enviarCola(db, p.id, null)).ok) { enviados++; ya.add(tel); }
     }
     return json(req, 200, { enviados });
   }
