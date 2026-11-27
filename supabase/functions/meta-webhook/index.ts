@@ -239,7 +239,7 @@ async function procesarLead(db: SupabaseClient, v: Record<string, any>) {
   const token = await tokenPagina(GRAPH);
   const id = String(v.leadgen_id || '');
   if (!token || !id) { await log(db, 'meta_ads', 'lead', false, 'Falta el token de la página (META_PAGE_ID o META_PAGE_TOKEN)'); return; }
-  const r = await fetch(`${GRAPH}/${id}?fields=field_data,ad_name,form_id,created_time&access_token=${encodeURIComponent(token)}`);
+  const r = await fetch(`${GRAPH}/${id}?fields=field_data,ad_name,ad_id,campaign_id,campaign_name,form_id,created_time&access_token=${encodeURIComponent(token)}`);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { await log(db, 'meta_ads', 'lead', false, JSON.stringify(j.error || j).slice(0, 500)); return; }
   const campos: Record<string, string> = {};
@@ -251,7 +251,9 @@ async function procesarLead(db: SupabaseClient, v: Record<string, any>) {
     nombre: nombre.slice(0, 120).padEnd(2, '.'), telefono: (telefono || 'Sin teléfono').slice(0, 40), email: campos.email?.slice(0, 200) || null,
     servicio: (campos.servicio || campos.service || '').slice(0, 60) || null, idioma: 'Español',
     mensaje: (['Anuncio: ' + (j.ad_name || '—')].concat(extra)).join('\n').slice(0, 3000),
-    origen: 'meta_ads', externo_id: id, estado: 'nuevo'
+    origen: 'meta_ads', externo_id: id, estado: 'nuevo',
+    // De qué campaña vino: así el panel de Meta Ads muestra cuántos leads y clientes trajo cada una
+    meta_campana_id: j.campaign_id || null, meta_campana: (j.campaign_name || '').slice(0, 200) || null, meta_anuncio: (j.ad_name || '').slice(0, 200) || null
   });
   if (ins.error && ins.error.code !== '23505') { await log(db, 'meta_ads', 'lead', false, ins.error.message); return; }
   await log(db, 'meta_ads', 'lead', true, nombre.slice(0, 60));

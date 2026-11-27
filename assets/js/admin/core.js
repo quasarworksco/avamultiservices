@@ -252,7 +252,7 @@
     ['contenido', 'Contenido digital', 'Ver, aprobar y comentar posts y diseños'],
     ['mensajes', 'Mensajes', 'Bandeja de WhatsApp, Instagram y Messenger, y avisos automáticos'],
     ['llamadas', 'Llamadas', 'Llamar desde el CRM, escuchar grabaciones y ver lo que extrae la IA'],
-    ['campanas', 'Campañas', 'Crear y enviar campañas por etiqueta'],
+    ['campanas', 'Marketing', 'Ver Meta Ads, pausar campañas y cambiar presupuestos; campañas por etiqueta'],
     ['citas', 'Citas', 'Ver y gestionar la agenda'],
     ['taxes', 'Solo taxes asignados', 'Ve únicamente los casos de taxes que tú le asignes y esos clientes']
   ];
