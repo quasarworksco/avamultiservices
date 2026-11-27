@@ -129,6 +129,8 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
     if (a) archivos.push(a);
   }
   const texto = String(p.body || '').trim() || (p.hasMedia ? etiqueta(p.media?.mimetype || '') : '[Mensaje]');
+  // Los resúmenes del asistente van al chat propio: no son conversaciones de clientes
+  if (fromMe && texto.startsWith('🤖 *Asistente AVA*')) return;
 
   // Conversación: se reutiliza la que ya existe con o sin el 1 de EE. UU.
   const posibles = contacto.includes('@') ? [contacto] : [contacto, ultimos10(contacto), '1' + ultimos10(contacto)];
