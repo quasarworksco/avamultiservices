@@ -247,8 +247,12 @@
         if (!confirm('¿Cancelar la factura #' + f.numero + '? El enlace dejará de funcionar para el cliente.')) return;
         var u = await sb.from('facturas').update({ estado: 'cancelada' }).eq('id', f.id);
         if (u.error) { A.toast('No se pudo cancelar.', 'error'); return; }
-        if (f.enlace_id && f.enlaces_pago && f.enlaces_pago.estado === 'pendiente') await A.cancelarEnlace(f.enlace_id);
-        A.toast('Cobro cancelado.'); cerrar(); if (alCambiar) alCambiar();
+        cerrar(); if (alCambiar) alCambiar();
+        // El enlace de pago con tarjeta se desactiva solo si nadie deshace (eso no tiene vuelta atrás)
+        A.deshacible('Cobro #' + f.numero + ' cancelado', async function () {
+          var r = await sb.from('facturas').update({ estado: 'pendiente' }).eq('id', f.id); if (r.error) throw r.error;
+          if (alCambiar) alCambiar();
+        }, { segundos: 8, alTerminar: function () { if (f.enlace_id && f.enlaces_pago && f.enlaces_pago.estado === 'pendiente') A.cancelarEnlace(f.enlace_id); } });
       } }));
     } else if (f.estado === 'programada') {
       acciones.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', title: 'No esperar a la fecha: queda por cobrar y la envías ya', onclick: async function () {
@@ -270,7 +274,11 @@
         if (!confirm('¿Cancelar esta cuota? No se enviará.')) return;
         var u = await sb.from('facturas').update({ estado: 'cancelada' }).eq('id', f.id);
         if (u.error) { A.toast('No se pudo cancelar.', 'error'); return; }
-        A.toast('Cuota cancelada.'); cerrar(); if (alCambiar) alCambiar();
+        cerrar(); if (alCambiar) alCambiar();
+        A.deshacible('Cuota cancelada', async function () {
+          var r = await sb.from('facturas').update({ estado: 'programada' }).eq('id', f.id); if (r.error) throw r.error;
+          if (alCambiar) alCambiar();
+        });
       } }));
     } else if (f.estado === 'pagada' && f.pagos) {
       acciones.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { A.enviarRecibo(f.pagos, c); } }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: 'Enviar comprobante de pago' })]));

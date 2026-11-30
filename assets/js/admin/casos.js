@@ -164,6 +164,9 @@
     pintar();
     var r = await sb.from('casos').update({ etapa: k.etapa, estado: k.estado }).eq('id', id);
     if (r.error) { Object.assign(k, antes); pintar(); A.toast('No se pudo mover el caso.', 'error'); return; }
-    A.toast(A.nombreDe(k.clientes || {}) + ' → ' + etapa);
+    A.deshacible(A.nombreDe(k.clientes || {}) + ' → ' + etapa, async function () {
+      var u = await sb.from('casos').update(antes).eq('id', id); if (u.error) throw u.error;
+      Object.assign(k, antes); pintar();
+    });
   }
 })();
