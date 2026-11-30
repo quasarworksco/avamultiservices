@@ -80,12 +80,12 @@
       }
     }).subscribe();
   };
-  function botonSonido() {
-    var b = el('button', { type: 'button', class: 'btn btn-ghost btn-sm' });
+  function botonSonido(compacto) {
+    var b = el('button', { type: 'button', class: compacto ? 'wa-ib' : 'btn btn-ghost btn-sm' });
     function pintar() {
       b.innerHTML = '';
       b.appendChild(A.icon(sonidoActivo() ? 'i-bell' : 'i-bell-off', 'icon-sm' + (sonidoActivo() ? ' ico-bell' : '')));
-      b.appendChild(el('span', { text: sonidoActivo() ? 'Sonido activado' : 'Sonido apagado' }));
+      if (!compacto) b.appendChild(el('span', { text: sonidoActivo() ? 'Sonido activado' : 'Sonido apagado' }));
       b.title = sonidoActivo() ? 'Suena cuando llega un mensaje nuevo. Toca para silenciar.' : 'Toca para que suene cuando llegue un mensaje.';
       b.setAttribute('aria-label', sonidoActivo() ? 'Sonido activado' : 'Sonido apagado');
     }
@@ -181,31 +181,43 @@
     if (c.canal === 'instagram') return 'Mensaje directo de Instagram';
     return 'Mensaje de la página de Facebook';
   }
-  function avatarConv(c) {
-    return el('span', { class: 'conv-av' }, [
-      el('span', { class: 'avatar ch-' + c.canal, text: A.iniciales(nombreConv(c).replace(/^[@+]/, '')) }),
-      el('span', { class: 'ch-badge ch-' + c.canal, title: (CANAL[c.canal] || CANAL.sms).n }, [logo(c.canal)])
+  // Foto de perfil de WhatsApp si la hay; si no, las iniciales. El logo del canal solo en Instagram y Messenger
+  function avatarConv(c, grande) {
+    var ini = el('span', { class: 'avatar ch-' + c.canal, text: A.iniciales(nombreConv(c).replace(/^[@+]/, '')) || '?' });
+    var foto = c.foto ? el('img', { class: 'avatar wa-foto', src: c.foto, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }) : null;
+    if (foto) { ini.hidden = true; foto.addEventListener('error', function () { foto.remove(); ini.hidden = false; }); }
+    return el('span', { class: 'conv-av' + (grande ? ' grande' : '') }, [foto, ini,
+      c.canal !== 'whatsapp' ? el('span', { class: 'ch-badge ch-' + c.canal, title: (CANAL[c.canal] || CANAL.sms).n }, [logo(c.canal)]) : null
     ]);
   }
 
   async function chats(box) {
-    var wrap = el('div', { class: 'inbox' });
+    var integ = await A.integraciones();
+    var wrap = el('div', { class: 'inbox wa' });
     var lista = el('div', { class: 'inbox-list' });
-    var panel = el('div', { class: 'inbox-chat' }, [el('div', { class: 'empty' }, [el('b', { text: 'Elige una conversación' }), 'O empieza una nueva con un cliente.'])]);
-    var filtros = el('div', { class: 'ch-filtros', role: 'tablist', 'aria-label': 'Filtrar por canal' });
-    var items = el('div');
-    var selEtapa = el('select', { class: 'input sm et-filtro', 'aria-label': 'Filtrar por etapa' }, FILTROS_ETAPA.map(function (f) { return el('option', { value: f[0], text: f[1] }); }));
+    var panel = el('div', { class: 'inbox-chat' }, [el('div', { class: 'wa-vacio' }, [A.icon('i-whatsapp', 'icon-fill'), el('b', { text: 'Mensajes de AVA' }), el('span', { text: 'Elige un chat para leerlo y responder. Lo que escribas desde el celular también aparece aquí.' })])]);
+    var filtros = el('div', { class: 'wa-chips', role: 'tablist', 'aria-label': 'Filtrar chats' });
+    var items = el('div', { class: 'wa-items' });
+    var busca = el('input', { class: 'wa-busca', type: 'search', placeholder: 'Buscar un chat o número', 'aria-label': 'Buscar un chat' });
+    busca.value = st.busca || '';
+    busca.addEventListener('input', function () { st.busca = busca.value; pintarLista(); });
+    var selEtapa = el('select', { class: 'wa-etapa', 'aria-label': 'Filtrar por etapa' }, FILTROS_ETAPA.map(function (f) { return el('option', { value: f[0], text: f[1] }); }));
     selEtapa.value = st.etapa;
     selEtapa.addEventListener('change', function () { st.etapa = selEtapa.value; pintarFiltros(); pintarLista(); });
-    lista.appendChild(el('div', { class: 'inbox-fil' }, [filtros, el('div', { class: 'et-fil' }, [selEtapa])])); lista.appendChild(items);
+    // Sincronizar con el celular (WhatsApp vinculado con WAHA)
+    var sinc = integ.waha ? el('button', { type: 'button', class: 'wa-ib', title: 'Sincronizar con el celular: trae los chats recientes', 'aria-label': 'Sincronizar con el celular', onclick: function () { sincronizar(true); } }, [A.icon('i-refresh', 'icon-sm')]) : null;
+    lista.appendChild(el('div', { class: 'wa-lh' }, [el('b', { text: 'Chats' }), el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true),
+      el('button', { type: 'button', class: 'wa-ib', title: 'Nueva conversación', 'aria-label': 'Nueva conversación', onclick: nuevaConv }, [A.icon('i-plus', 'icon-sm')])])]));
+    var estadoSinc = el('div', { class: 'wa-sinc', hidden: true });
+    lista.appendChild(estadoSinc);
+    lista.appendChild(el('div', { class: 'wa-buscar' }, [A.icon('i-search', 'icon-sm'), busca]));
+    lista.appendChild(el('div', { class: 'wa-fil' }, [filtros, selEtapa]));
+    lista.appendChild(items);
     wrap.appendChild(lista); wrap.appendChild(panel);
-    ui.acts.appendChild(botonSonido());
-    ui.acts.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: nuevaConv }, [A.icon('i-plus'), el('span', { text: 'Nueva conversación' })]));
     box.appendChild(wrap);
-    // En computadora la bandeja ocupa justo el alto que queda en pantalla
+    // La bandeja ocupa justo el alto que queda en pantalla
     function ajustar() {
       if (!document.body.contains(wrap)) { window.removeEventListener('resize', ajustar); return; }
-      // En celular se descuenta la barra de abajo
       var movil = window.innerWidth <= 960;
       wrap.style.height = Math.max(movil ? 420 : 520, window.innerHeight - wrap.getBoundingClientRect().top - window.scrollY - (movil ? 92 : 18)) + 'px';
     }
@@ -213,53 +225,88 @@
     requestAnimationFrame(ajustar);
     var convs = [], firma = '';
 
+    async function sincronizar(manual) {
+      if (st.sincronizando) return;
+      st.sincronizando = true;
+      if (sinc) sinc.classList.add('girando');
+      estadoSinc.hidden = false; estadoSinc.textContent = 'Sincronizando con el celular… puede tardar un minuto.';
+      var r = await sb.functions.invoke('waha', { body: { tipo: 'sincronizar' } });
+      st.sincronizando = false;
+      if (sinc) sinc.classList.remove('girando');
+      try { localStorage.setItem('ava-sinc-wa', String(Date.now())); } catch (_) { /* */ }
+      if (r.error || (r.data && r.data.error)) {
+        estadoSinc.textContent = 'No se pudo sincronizar: ' + ((r.data && r.data.error) || 'revisa en Ajustes que WhatsApp esté conectado.');
+        setTimeout(function () { estadoSinc.hidden = true; }, 8000);
+        return;
+      }
+      var d = r.data || {};
+      estadoSinc.textContent = d.nuevos ? 'Listo: ' + d.nuevos + ' mensaje' + (d.nuevos === 1 ? '' : 's') + ' traído' + (d.nuevos === 1 ? '' : 's') + ' del celular.' : manual ? 'Todo al día: los chats ya estaban sincronizados.' : '';
+      if (!estadoSinc.textContent) estadoSinc.hidden = true;
+      else setTimeout(function () { estadoSinc.hidden = true; }, 6000);
+      cargar(false);
+    }
+
     function pintarFiltros() {
       filtros.innerHTML = '';
-      [['todos', 'Todos'], ['whatsapp', 'WhatsApp'], ['messenger', 'Messenger'], ['instagram', 'Instagram']].forEach(function (f) {
-        var de = convs.filter(function (c) { return (f[0] === 'todos' || c.canal === f[0]) && pasaEtapa(c); });
-        var sinLeer = de.reduce(function (a, c) { return a + (c.no_leidos || 0); }, 0);
-        filtros.appendChild(el('button', { type: 'button', role: 'tab', 'aria-selected': String(st.canal === f[0]), class: 'ch-f ch-' + f[0] + (st.canal === f[0] ? ' on' : ''), title: f[1], 'aria-label': f[1], onclick: function () { st.canal = f[0]; pintarFiltros(); pintarLista(); } }, [
-          f[0] === 'todos' ? null : logo(f[0], 'icon-sm'), el('span', { text: f[1] }), sinLeer ? el('span', { class: 'count', text: sinLeer }) : null
-        ]));
+      [['todos', 'Todos'], ['no_leidos', 'No leídos'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram'], ['messenger', 'Messenger']].forEach(function (f) {
+        if ((f[0] === 'instagram' || f[0] === 'messenger') && !convs.some(function (c) { return c.canal === f[0]; })) return;
+        var n = f[0] === 'no_leidos' ? convs.filter(function (c) { return c.no_leidos; }).length : 0;
+        filtros.appendChild(el('button', { type: 'button', role: 'tab', 'aria-selected': String(st.canal === f[0]), class: 'wa-chip' + (st.canal === f[0] ? ' on' : ''), onclick: function () { st.canal = f[0]; pintarFiltros(); pintarLista(); } },
+          [el('span', { text: f[1] }), n ? el('span', { class: 'wa-chip-n', text: n }) : null]));
       });
+    }
+    function pasa(c) {
+      if (st.canal === 'no_leidos' ? !c.no_leidos : st.canal !== 'todos' && c.canal !== st.canal) return false;
+      if (!pasaEtapa(c)) return false;
+      var q = (st.busca || '').trim().toLowerCase();
+      if (!q) return true;
+      var qd = q.replace(/\D/g, '');
+      return (nombreConv(c) + ' ' + (c.ultimo_texto || '')).toLowerCase().indexOf(q) !== -1 || (qd.length >= 3 && String(c.contacto || '').indexOf(qd) !== -1);
     }
     function pintarLista() {
       items.innerHTML = '';
-      var vis = convs.filter(function (c) { return (st.canal === 'todos' || c.canal === st.canal) && pasaEtapa(c); });
+      var vis = convs.filter(pasa);
       if (!vis.length) {
-        items.appendChild(el('div', { class: 'muted', style: 'padding:16px', text: !convs.length ? 'Aún no hay conversaciones. Los mensajes de WhatsApp, Instagram y Messenger llegarán aquí solos.' : st.etapa === 'sin_responder' ? '¡Todo respondido! No hay nadie esperando respuesta.' : 'No hay conversaciones con este filtro.' }));
+        items.appendChild(el('div', { class: 'wa-nada', text: !convs.length ? 'Aún no hay chats. Los mensajes de WhatsApp, Instagram y Messenger llegan aquí solos.' : st.busca ? 'No hay chats que coincidan con «' + st.busca + '».' : st.etapa === 'sin_responder' ? '¡Todo respondido! Nadie espera respuesta.' : 'No hay chats con este filtro.' }));
         return;
       }
       vis.forEach(function (c) {
-        var item = el('button', { type: 'button', class: 'conv ch-' + c.canal + (st.conv === c.id ? ' on' : '') + (c.no_leidos ? ' nueva' : ''), onclick: function () {
-          st.conv = c.id; items.querySelectorAll('.conv').forEach(function (x) { x.classList.remove('on'); }); item.classList.add('on', 'abierta');
-          if (c.no_leidos) { c.no_leidos = 0; item.classList.remove('nueva'); var n = item.querySelector('.count'); if (n) n.remove(); pintarFiltros(); }
+        var mio = c.ultimo_saliente_at && (!c.ultimo_entrante_at || c.ultimo_saliente_at >= c.ultimo_entrante_at);
+        var item = el('button', { type: 'button', class: 'wa-conv' + (st.conv === c.id ? ' on' : '') + (c.no_leidos ? ' nueva' : ''), 'data-id': c.id, onclick: function () {
+          st.conv = c.id; items.querySelectorAll('.wa-conv').forEach(function (x) { x.classList.remove('on'); }); item.classList.add('on');
           abrir(c, panel, wrap);
+          if (c.no_leidos) { c.no_leidos = 0; item.classList.remove('nueva'); var n = item.querySelector('.wa-n'); if (n) n.remove(); pintarFiltros(); }
         } }, [
           avatarConv(c),
-          el('span', { class: 'conv-b' }, [el('b', { text: nombreConv(c) }), el('span', { class: 'conv-t' }, [el('span', { class: 'ch-txt ch-' + c.canal, text: CANAL[c.canal] ? CANAL[c.canal].n : 'SMS' }), el('span', { class: 'muted', text: ' · ' + (c.ultimo_texto || '') })]),
-            el('span', { class: 'conv-e' }, [chipEtapa(c.etapa), chipTemp(c), chipSeg(c), sinResponder(c) && c.etapa !== 'no_interesado' ? el('span', { class: 'sr', text: 'Sin responder' }) : null, c.servicio && A.SERVICIOS[c.servicio] ? el('span', { class: 'muted', text: A.SERVICIOS[c.servicio].corto }) : null])]),
-          el('span', { class: 'conv-m' }, [el('span', { class: 'muted', text: A.hace(c.ultimo_at) }), c.no_leidos ? el('span', { class: 'count', text: c.no_leidos }) : null])
+          el('span', { class: 'wa-conv-b' }, [
+            el('span', { class: 'wa-conv-1' }, [el('b', { text: nombreConv(c) }), el('span', { class: 'wa-hora', text: horaLista(c.ultimo_at) })]),
+            el('span', { class: 'wa-conv-2' }, [mio ? el('span', { class: 'wa-tu', text: 'Tú: ' }) : null, el('span', { class: 'wa-prev', text: c.ultimo_texto || '' }), c.no_leidos ? el('span', { class: 'wa-n', text: c.no_leidos }) : null]),
+            el('span', { class: 'wa-conv-3' }, [c.canal !== 'whatsapp' ? el('span', { class: 'wa-canal ch-' + c.canal, text: (CANAL[c.canal] || CANAL.sms).n }) : null, chipEtapa(c.etapa), chipTemp(c), chipSeg(c), sinResponder(c) && c.etapa !== 'no_interesado' ? el('span', { class: 'sr', text: 'Sin responder' }) : null])
+          ])
         ]);
         items.appendChild(item);
       });
     }
     async function cargar(primera) {
-      var r = await sb.from('conversaciones').select('*, clientes(id,nombre,apellidos,telefono)').order('ultimo_at', { ascending: false }).limit(300);
+      var r = await sb.from('conversaciones').select('*, clientes(id,nombre,apellidos,telefono)').order('ultimo_at', { ascending: false }).limit(400);
       if (r.error) return;
-      var f = (r.data || []).map(function (c) { return [c.id, c.ultimo_at, c.no_leidos, c.nombre, c.etapa, c.servicio, c.asignado_a, c.ultimo_saliente_at, c.cliente_id].join(','); }).join('|');
+      var f = (r.data || []).map(function (c) { return [c.id, c.ultimo_at, c.no_leidos, c.nombre, c.etapa, c.servicio, c.asignado_a, c.ultimo_saliente_at, c.cliente_id, c.ia_at, c.foto].join(','); }).join('|');
       if (!primera && f === firma) return;
       firma = f; convs = r.data || [];
       pintarFiltros(); pintarLista();
       var abierta = convs.filter(function (c) { return c.id === st.conv; })[0];
-      // Primera vez: abre la conversación guardada. Después: solo se recarga si llegó algo nuevo a la abierta.
-      // También se refresca cuando la IA termina de analizar la conversación abierta
-      if (abierta && (primera || abierta.no_leidos || abierta.ia_at !== st.iaVista)) abrir(abierta, panel, wrap, !primera);
+      if (abierta && primera) abrir(abierta, panel, wrap);
+      else if (abierta && st.alCambiarConv) st.alCambiarConv(abierta);
       A.contarBandeja();
     }
     ui.recargar = function () { cargar(false); };
     await cargar(true);
-    // Los mensajes nuevos llegan al instante (Realtime); cada 60 s se revisa por si acaso
+    // Una vez al día se sincroniza solo con el celular al abrir la bandeja
+    if (integ.waha) {
+      var ult = 0; try { ult = Number(localStorage.getItem('ava-sinc-wa')) || 0; } catch (_) { /* */ }
+      if (Date.now() - ult > 20 * 3600e3) sincronizar(false);
+    }
+    // Las conversaciones cambian al instante (Realtime); cada 60 s se revisa por si acaso
     var espera = null;
     function alCambiar() {
       if (!document.body.contains(wrap)) { window.removeEventListener('ava:conversacion', alCambiar); return; }
@@ -272,90 +319,228 @@
     }, 60000);
   }
 
-  async function abrir(c, panel, wrap, refresco) {
-    var borrador = refresco && panel.querySelector('textarea') ? panel.querySelector('textarea').value : '';
-    // Al refrescar, se arma aparte y se cambia de una vez (sin parpadeo)
-    var dst = refresco ? document.createDocumentFragment() : panel;
-    if (!refresco) panel.innerHTML = '';
+  /* ---------- El chat abierto, como en WhatsApp ---------- */
+  // Hora en la lista: hoy la hora, ayer «Ayer», esta semana el día y antes la fecha
+  function horaLista(iso) {
+    if (!iso) return '';
+    var d = new Date(iso), hoy = new Date();
+    var dias = Math.floor((new Date(hoy.toDateString()) - new Date(d.toDateString())) / 864e5);
+    if (dias === 0) return d.toLocaleTimeString('es-US', { hour: 'numeric', minute: '2-digit' });
+    if (dias === 1) return 'Ayer';
+    if (dias < 7) return d.toLocaleDateString('es-US', { weekday: 'long' });
+    return d.toLocaleDateString('es-US', { day: '2-digit', month: '2-digit', year: '2-digit' });
+  }
+  function nombreDia(iso) {
+    var d = new Date(iso), hoy = new Date();
+    var dias = Math.floor((new Date(hoy.toDateString()) - new Date(d.toDateString())) / 864e5);
+    if (dias === 0) return 'Hoy';
+    if (dias === 1) return 'Ayer';
+    if (dias < 7) { var w = d.toLocaleDateString('es-US', { weekday: 'long' }); return w.charAt(0).toUpperCase() + w.slice(1); }
+    return d.toLocaleDateString('es-US', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  // Palomitas: ✓ enviado, ✓✓ entregado, ✓✓ azul leído, reloj enviando, ! no se envió
+  function palomitas(estado) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var s = document.createElementNS(ns, 'svg');
+    s.setAttribute('viewBox', '0 0 16 11'); s.setAttribute('class', 'wa-tick t-' + (estado || 'enviado')); s.setAttribute('aria-label', ESTADO_TXT[estado] || 'Enviado');
+    var d = estado === 'enviando' ? 'M9 1.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM9 3.5V6l1.8 1.2'
+      : estado === 'error' ? 'M9 1.5v6M9 10v.5'
+      : estado === 'enviado' ? 'M3.5 5.8l2.6 2.6L12 2.4'
+      : 'M1 5.8l2.6 2.6L9.5 2.4M6.6 7.7l.7.7L14.9 2.4';
+    var p = document.createElementNS(ns, 'path'); p.setAttribute('d', d); s.appendChild(p);
+    return s;
+  }
+  var ESTADO_TXT = { enviando: 'Enviando', enviado: 'Enviado', entregado: 'Entregado', leido: 'Leído', error: 'No se envió' };
+  var EMOJIS = ['😊', '😂', '🙏', '👍', '👌', '🙌', '👏', '❤️', '😍', '🥰', '😉', '😅', '🤔', '😢', '😮', '🎉', '✅', '📄', '📎', '📅', '⏰', '📞', '💵', '🏠', '🚗', '✈️', '⭐', '🔥', '💪', '🤝', '👋', '🙂'];
+
+  async function abrir(c, panel, wrap) {
+    var turno = st.turno = (st.turno || 0) + 1;
+    if (st.rtChat) { sb.removeChannel(st.rtChat); st.rtChat = null; }
+    clearInterval(st.respaldo);
+    panel.innerHTML = '';
     if (wrap) wrap.classList.add('con-chat');
-    if (c.no_leidos) { c.no_leidos = 0; sb.from('conversaciones').update({ no_leidos: 0 }).eq('id', c.id).then(function () { A.contarBandeja(); }); }
+    var habiaSinLeer = c.no_leidos || 0;
+    var integ0 = await A.integraciones();
+    if (turno !== st.turno) return;
+    if (habiaSinLeer) {
+      c.no_leidos = 0;
+      sb.from('conversaciones').update({ no_leidos: 0 }).eq('id', c.id).then(function () { A.contarBandeja(); });
+      // También queda leído en el celular
+      if (integ0.waha && c.canal === 'whatsapp') sb.functions.invoke('waha', { body: { tipo: 'visto', conversacion_id: c.id } });
+    }
     var nombre = nombreConv(c);
     var enlace = c.canal === 'messenger' ? 'https://business.facebook.com/latest/inbox/messenger' : c.canal === 'instagram' ? 'https://business.facebook.com/latest/inbox/instagram_direct' : null;
     panel.className = 'inbox-chat ch-' + c.canal;
-    dst.appendChild(el('div', { class: 'chat-h' }, [
-      el('button', { type: 'button', class: 'icon-btn chat-volver', 'aria-label': 'Volver a la lista', onclick: function () { wrap.classList.remove('con-chat'); } }, [A.icon('i-chevron-left', 'icon-sm')]),
+    // Panel lateral con los datos del CRM: etapa, servicio, responsable, hacer cliente e IA
+    var info = el('aside', { class: 'wa-info', hidden: !st.infoAbierta || null });
+    var cuerpoChat = el('div', { class: 'wa-cuerpo' });
+    var botonInfo = el('button', { type: 'button', class: 'wa-ib' + (st.infoAbierta ? ' on' : ''), title: 'Datos del contacto en el CRM', 'aria-label': 'Datos del contacto', onclick: function () {
+      st.infoAbierta = !st.infoAbierta; info.hidden = !st.infoAbierta; botonInfo.classList.toggle('on', st.infoAbierta);
+    } }, [A.icon('i-users', 'icon-sm')]);
+    panel.appendChild(el('div', { class: 'chat-h' }, [
+      el('button', { type: 'button', class: 'wa-ib chat-volver', 'aria-label': 'Volver a la lista', onclick: function () { wrap.classList.remove('con-chat'); } }, [A.icon('i-chevron-left', 'icon-sm')]),
       avatarConv(c),
-      el('div', { class: 'chat-h-b' }, [el('b', { text: nombre }), el('span', { class: 'chat-h-s' }, [pastilla(c.canal), el('span', { class: 'muted', text: detalleConv(c) })])]),
+      el('button', { type: 'button', class: 'chat-h-b', onclick: function () { botonInfo.click(); } }, [el('b', { text: nombre }), el('span', { class: 'chat-h-s', text: (c.canal !== 'whatsapp' ? (CANAL[c.canal] || CANAL.sms).n + ' · ' : '') + detalleConv(c) + (c.cliente_id ? ' · cliente' : '') })]),
       el('div', { class: 'chat-h-a' }, [
-        c.cliente_id ? el('a', { class: 'mini-btn', href: '#/clientes/' + c.cliente_id, text: 'Ver ficha' }) : null,
-        enlace ? el('a', { class: 'mini-btn', href: enlace, target: '_blank', rel: 'noopener', title: 'Abrir en Meta Business Suite' }, [A.icon('i-external', 'icon-sm')]) : null
+        c.cliente_id ? el('a', { class: 'wa-ib', href: '#/clientes/' + c.cliente_id, title: 'Ver ficha del cliente', 'aria-label': 'Ver ficha del cliente' }, [A.icon('i-file', 'icon-sm')]) : null,
+        enlace ? el('a', { class: 'wa-ib', href: enlace, target: '_blank', rel: 'noopener', title: 'Abrir en Meta Business Suite', 'aria-label': 'Abrir en Meta Business Suite' }, [A.icon('i-external', 'icon-sm')]) : null,
+        botonInfo
       ])
     ]));
+    panel.appendChild(el('div', { class: 'wa-medio' }, [cuerpoChat, info]));
     st.iaVista = c.ia_at;
-    dst.appendChild(barraProspecto(c, panel, wrap));
-    var msgs = el('div', { class: 'chat-msgs' });
-    dst.appendChild(msgs);
-    // Todo lo que necesita el chat se pide a la vez
+    var msgs = el('div', { class: 'chat-msgs' }, [el('div', { class: 'wa-cargando', text: 'Cargando mensajes…' })]);
+    var bajar = el('button', { type: 'button', class: 'wa-bajar', hidden: true, 'aria-label': 'Ir al último mensaje', onclick: function () { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, [A.icon('i-down', 'icon-sm'), el('span', { class: 'wa-bajar-n' })]);
+    cuerpoChat.appendChild(msgs); cuerpoChat.appendChild(bajar);
+
     var pr = await Promise.all([
-      sb.from('mensajes_chat').select('*').eq('conversacion_id', c.id).order('created_at').limit(500),
-      A.integraciones(),
+      sb.from('mensajes_chat').select('*').eq('conversacion_id', c.id).order('created_at', { ascending: false }).limit(400),
       A.recordar('respuestas_rapidas', function () { return sb.from('respuestas_rapidas').select('*').order('orden').then(function (x) { return x.data || []; }); })
     ]);
-    var r = pr[0];
-    var dia = '';
-    // Enlaces temporales para ver las fotos y archivos del chat
-    var rutas = [];
-    (r.data || []).forEach(function (m) { (m.adjuntos || []).forEach(function (a) { rutas.push(a.path); }); });
+    if (turno !== st.turno) return; // mientras cargaba se abrió otro chat
+    var lista = (pr[0].data || []).reverse();
     var urlDe = {};
-    if (rutas.length) {
+    async function firmar(ms) {
+      var rutas = [];
+      ms.forEach(function (m) { (m.adjuntos || []).forEach(function (a) { if (!urlDe[a.path]) rutas.push(a.path); }); });
+      if (!rutas.length) return;
       var fr = await sb.storage.from('chat').createSignedUrls(rutas, 3600);
       (fr.data || []).forEach(function (x) { if (x.signedUrl) urlDe[x.path] = x.signedUrl; });
     }
-    function ponerDia(fecha) {
-      var d = A.fecha(fecha);
-      if (d !== dia) { dia = d; msgs.appendChild(el('div', { class: 'chat-dia' }, [el('span', { text: d })])); }
+    await firmar(lista);
+    msgs.innerHTML = '';
+    var dia = '', ultimo = null, porId = {};
+    function cercaDel(m) { return ultimo && ultimo.direccion === m.direccion && new Date(m.created_at) - new Date(ultimo.created_at) < 5 * 60000; }
+    function poner(m, alFinal) {
+      var d = new Date(m.created_at).toDateString();
+      if (d !== dia) { dia = d; msgs.appendChild(el('div', { class: 'chat-dia' }, [el('span', { text: nombreDia(m.created_at) })])); ultimo = null; }
+      var b = burbuja(c, m, urlDe, cercaDel(m));
+      if (m.id) { b.setAttribute('data-id', m.id); porId[m.id] = b; }
+      msgs.appendChild(b); ultimo = m;
+      if (alFinal) b.querySelectorAll('img').forEach(function (i) { i.addEventListener('load', function () { if (cerca()) msgs.scrollTop = msgs.scrollHeight; }, { once: true }); });
+      return b;
     }
-    (r.data || []).forEach(function (m) { ponerDia(m.created_at); msgs.appendChild(burbuja(c, m, urlDe)); });
-    var vacio = (r.data || []).length ? null : el('div', { class: 'muted', style: 'text-align:center;padding:20px', text: 'Sin mensajes todavía.' });
+    var marcaSinLeer = null;
+    lista.forEach(function (m, i) {
+      // «N mensajes sin leer», como en WhatsApp
+      if (habiaSinLeer && i === lista.length - habiaSinLeer && m.direccion === 'entrante') {
+        marcaSinLeer = el('div', { class: 'wa-sinleer' }, [el('span', { text: habiaSinLeer + ' mensaje' + (habiaSinLeer === 1 ? '' : 's') + ' sin leer' })]);
+        msgs.appendChild(marcaSinLeer); ultimo = null;
+      }
+      poner(m);
+    });
+    var vacio = lista.length ? null : el('div', { class: 'wa-cargando', text: 'Sin mensajes todavía. Escribe el primero.' });
     if (vacio) msgs.appendChild(vacio);
-    // Muestra el mensaje enviado al instante, sin esperar al servidor
+    function cerca() { return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 120; }
+    var nuevosAbajo = 0;
+    msgs.addEventListener('scroll', function () {
+      var c0 = cerca(); bajar.hidden = c0;
+      if (c0) { nuevosAbajo = 0; bajar.querySelector('.wa-bajar-n').textContent = ''; }
+    });
+    requestAnimationFrame(function () {
+      msgs.scrollTop = marcaSinLeer ? Math.max(0, marcaSinLeer.offsetTop - msgs.offsetTop - 40) : msgs.scrollHeight;
+    });
+    msgs.querySelectorAll('img').forEach(function (i) { i.addEventListener('load', function () { if (!marcaSinLeer && cerca()) msgs.scrollTop = msgs.scrollHeight; }, { once: true }); });
+
+    // Mensajes enviados desde aquí que esperan la confirmación del servidor
+    var pendientes = [];
     function alInstante(t, adjNombre) {
       if (vacio) { vacio.remove(); vacio = null; }
-      var ahora = new Date().toISOString();
-      ponerDia(ahora);
-      var b = burbuja(c, { direccion: 'saliente', texto: t || (adjNombre ? '[Archivo] ' + adjNombre : ''), created_at: ahora, estado: 'enviando' }, {});
-      msgs.appendChild(b); msgs.scrollTop = msgs.scrollHeight;
-      return function (estado) {
-        b.classList.toggle('err', estado === 'error');
-        b.classList.remove('enviando');
-        b.lastChild.textContent = b.lastChild.textContent.replace(/ · .*$/, '') + (MARCA[estado] || '');
-      };
+      var m = { direccion: 'saliente', texto: t || (adjNombre ? '[Archivo] ' + adjNombre : ''), created_at: new Date().toISOString(), estado: 'enviando' };
+      var b = poner(m, true);
+      msgs.scrollTop = msgs.scrollHeight;
+      var p = { texto: m.texto, b: b, id: null };
+      pendientes.push(p);
+      return function (estado) { cambiarEstado(b, estado); if (estado === 'error') pendientes.splice(pendientes.indexOf(p), 1); };
     }
-    setTimeout(function () { msgs.scrollTop = msgs.scrollHeight; }, 30);
-    // Las fotos cambian el alto al cargar: se vuelve a bajar al final
-    msgs.querySelectorAll('img').forEach(function (i) { i.addEventListener('load', function () { msgs.scrollTop = msgs.scrollHeight; }, { once: true }); });
+    function cambiarEstado(b, estado) {
+      if (!b) return;
+      b.classList.toggle('err', estado === 'error');
+      var vieja = b.querySelector('.wa-tick');
+      if (vieja) vieja.replaceWith(palomitas(estado));
+    }
+    // Tiempo real: los mensajes nuevos y las palomitas llegan solos al chat abierto
+    async function recibir(m, evento) {
+      if (!document.body.contains(panel) || st.conv !== c.id) return;
+      if (evento === 'UPDATE') {
+        if (porId[m.id]) { cambiarEstado(porId[m.id], m.direccion === 'saliente' ? m.estado : null); if ((m.adjuntos || []).length && !porId[m.id].querySelector('.adjs')) { await firmar([m]); var nb = burbuja(c, m, urlDe, porId[m.id].classList.contains('seg')); nb.setAttribute('data-id', m.id); porId[m.id].replaceWith(nb); porId[m.id] = nb; } }
+        return;
+      }
+      if (porId[m.id]) return;
+      // Es el eco de un mensaje que se envió desde aquí: se le pone su id y su estado
+      var conAdj = (m.adjuntos || []).length;
+      var p = m.direccion === 'saliente' ? pendientes.filter(function (x) { return conAdj ? /^\[Archivo\]/.test(x.texto) : x.texto === m.texto; })[0] : null;
+      if (p) {
+        pendientes.splice(pendientes.indexOf(p), 1);
+        if (conAdj) { await firmar([m]); var nb = burbuja(c, m, urlDe, p.b.classList.contains('seg')); p.b.replaceWith(nb); p.b = nb; }
+        p.b.setAttribute('data-id', m.id); porId[m.id] = p.b; cambiarEstado(p.b, m.estado); return;
+      }
+      if (vacio) { vacio.remove(); vacio = null; }
+      var abajo = cerca();
+      await firmar([m]);
+      poner(m, true);
+      if (abajo || m.direccion === 'saliente') msgs.scrollTop = msgs.scrollHeight;
+      else { nuevosAbajo++; bajar.hidden = false; bajar.querySelector('.wa-bajar-n').textContent = nuevosAbajo; }
+      if (m.direccion === 'entrante' && !document.hidden) {
+        sb.from('conversaciones').update({ no_leidos: 0 }).eq('id', c.id).then(function () { A.contarBandeja(); });
+        if (integ0.waha && c.canal === 'whatsapp') { clearTimeout(st.vistoT); st.vistoT = setTimeout(function () { sb.functions.invoke('waha', { body: { tipo: 'visto', conversacion_id: c.id } }); }, 1500); }
+      }
+    }
+    st.rtOk = false;
+    st.rtChat = sb.channel('chat-' + c.id).on('postgres_changes', { event: '*', schema: 'public', table: 'mensajes_chat', filter: 'conversacion_id=eq.' + c.id }, function (p) {
+      if (p.new && p.new.id) recibir(p.new, p.eventType);
+    }).subscribe(function (s) { st.rtOk = s === 'SUBSCRIBED'; });
+    // Respaldo por si el tiempo real se corta: cada 20 s se piden los mensajes nuevos
+    var ultimaFecha = lista.length ? lista[lista.length - 1].created_at : new Date(0).toISOString();
+    st.respaldo = setInterval(async function () {
+      if (!document.body.contains(panel) || st.conv !== c.id) { clearInterval(st.respaldo); return; }
+      if (document.hidden || st.rtOk) return;
+      var n = await sb.from('mensajes_chat').select('*').eq('conversacion_id', c.id).gt('created_at', ultimaFecha).order('created_at').limit(50);
+      (n.data || []).forEach(function (m) { ultimaFecha = m.created_at; recibir(m, 'INSERT'); });
+    }, 20000);
+    // Cuando cambian los datos de la conversación (IA, etapa…) se actualiza solo el panel lateral
+    st.alCambiarConv = function (nc) {
+      if (nc.id !== c.id) return;
+      if (nc.ia_at !== st.iaVista) { Object.assign(c, nc); st.iaVista = nc.ia_at; pintarInfo(); }
+    };
 
-    var integ = pr[1];
-    var directo = conectado(integ, c.canal);
-    // Meta solo deja responder con texto libre dentro de las 24 h siguientes al último mensaje del cliente
+    var directo = conectado(integ0, c.canal);
+    // Meta solo deja responder con texto libre dentro de las 24 h siguientes al último mensaje del cliente (WAHA no tiene ese límite)
     var horas = c.ultimo_entrante_at ? (Date.now() - new Date(c.ultimo_entrante_at).getTime()) / 3600e3 : null;
     var cerrada = directo && c.canal !== 'whatsapp' && horas !== null && horas > 24;
-    var txt = el('textarea', { class: 'input', rows: 1, placeholder: 'Escribe un mensaje', title: 'Enter envía · Shift + Enter hace una nueva línea', maxlength: 4000 });
-    txt.value = borrador;
-    // Crece con el texto (hasta unas 7 líneas) sin quitarle espacio al chat
-    function crecer() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight + 2, 170) + 'px'; }
-    txt.addEventListener('input', crecer);
-    var rap = pr[2] || [];
+    var txt = el('textarea', { class: 'wa-txt', rows: 1, placeholder: 'Escribe un mensaje', title: 'Enter envía · Shift + Enter hace una nueva línea', maxlength: 4000 });
+    txt.value = (st.borradores || {})[c.id] || '';
+    function crecer() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight, 140) + 'px'; pintarBoton(); }
+    txt.addEventListener('input', function () { st.borradores = st.borradores || {}; st.borradores[c.id] = txt.value; crecer(); });
+    function insertar(t) {
+      var a = txt.selectionStart || txt.value.length, b = txt.selectionEnd || a;
+      txt.value = txt.value.slice(0, a) + t + txt.value.slice(b); txt.focus(); txt.selectionStart = txt.selectionEnd = a + t.length; crecer();
+    }
+    // Emojis y respuestas rápidas en un menú, como en WhatsApp
+    var rap = pr[1] || [];
     var primerNombre = (c.clientes && c.clientes.nombre) || (c.nombre && c.nombre.charAt(0) !== '@' ? c.nombre.split(' ')[0] : '');
-    var chips = rap.length ? el('div', { class: 'chips chat-rap' }, rap.map(function (q) {
-      return el('button', { type: 'button', class: 'chip-s', title: q.texto, text: q.titulo, onclick: function () { txt.value = q.texto.replace(/\{nombre\}/g, primerNombre).replace(/ ,/g, ','); crecer(); txt.focus(); } });
-    })) : null;
-    // Adjuntar foto o archivo (solo con el canal conectado: Meta lo envía desde el CRM)
+    var menu = el('div', { class: 'wa-menu', hidden: true });
+    function abrirMenu(tipo) {
+      if (!menu.hidden && menu.getAttribute('data-t') === tipo) { menu.hidden = true; return; }
+      menu.innerHTML = ''; menu.setAttribute('data-t', tipo); menu.hidden = false;
+      if (tipo === 'emoji') EMOJIS.forEach(function (e) { menu.appendChild(el('button', { type: 'button', class: 'wa-emo', text: e, onclick: function () { insertar(e); } })); });
+      else {
+        if (!rap.length) menu.appendChild(el('div', { class: 'muted', style: 'padding:8px', text: 'Aún no hay respuestas rápidas. Créalas en la pestaña «Respuestas rápidas».' }));
+        rap.forEach(function (q) {
+          menu.appendChild(el('button', { type: 'button', class: 'wa-rap', onclick: function () { txt.value = q.texto.replace(/\{nombre\}/g, primerNombre).replace(/ ,/g, ','); menu.hidden = true; crecer(); txt.focus(); } }, [el('b', { text: q.titulo }), el('span', { text: q.texto })]));
+        });
+      }
+    }
+    document.addEventListener('mousedown', function cerrarMenu(e) {
+      if (!document.body.contains(menu)) { document.removeEventListener('mousedown', cerrarMenu); return; }
+      if (!menu.hidden && !menu.contains(e.target) && !e.target.closest('.wa-ib-menu')) menu.hidden = true;
+    });
+    // Adjuntar foto o archivo (solo con el canal conectado)
     var pendiente = null;
     var previa = el('div', { class: 'adj-prev', hidden: true });
     var archivo = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp,image/gif,application/pdf,video/mp4', hidden: true });
     function pintarPrevia() {
-      previa.innerHTML = ''; previa.hidden = !pendiente;
+      previa.innerHTML = ''; previa.hidden = !pendiente; pintarBoton();
       if (!pendiente) return;
       previa.appendChild(el('span', { class: 'adj-f' }, [A.icon(/^image\//.test(pendiente.type) ? 'i-image' : 'i-file', 'icon-sm'), el('b', { text: pendiente.name }), el('span', { class: 'muted', text: tam(pendiente.size) })]));
       previa.appendChild(el('button', { type: 'button', class: 'link-btn', text: 'Quitar', onclick: function () { pendiente = null; archivo.value = ''; pintarPrevia(); } }));
@@ -365,21 +550,25 @@
       if (f.size > 25 * 1024 * 1024) { A.toast('El archivo supera 25 MB.', 'error'); archivo.value = ''; return; }
       pendiente = f; pintarPrevia(); txt.focus();
     });
-    var clip = el('button', { type: 'button', class: 'icon-btn clip', 'aria-label': 'Adjuntar foto o archivo', title: directo ? 'Adjuntar foto o PDF' : 'Para enviar archivos desde el CRM, el canal debe estar conectado', onclick: function () {
+    var clip = el('button', { type: 'button', class: 'wa-ib', 'aria-label': 'Adjuntar foto o archivo', title: directo ? 'Adjuntar foto o PDF' : 'Para enviar archivos desde el CRM, el canal debe estar conectado', onclick: function () {
       if (cerrada) { window.open(enlace, '_blank', 'noopener'); return; }
       if (!directo) { A.toast((CANAL[c.canal] || CANAL.sms).n + ' aún no está conectado: envía el archivo desde tu teléfono.', 'error'); return; }
       archivo.click();
     } }, [A.icon('i-clip', 'icon-sm')]);
 
-    var enviar = el('button', { class: 'btn btn-sm btn-ch ch-' + c.canal, type: 'button', onclick: async function () {
+    var enviando = false;
+    var enviar = el('button', { class: 'wa-enviar', type: 'button', 'aria-label': 'Enviar', onclick: async function () {
       var t = txt.value.trim(); if (!t && !pendiente) { txt.focus(); return; }
+      if (enviando) return;
       if (cerrada) { window.open(enlace, '_blank', 'noopener'); return; }
       if (directo) {
+        enviando = true;
         var cuerpo = { conversacion_id: c.id, texto: t };
         var arch = pendiente;
         // El mensaje aparece en el chat enseguida; el servidor confirma después
-        txt.value = ''; pendiente = null; archivo.value = ''; pintarPrevia();
+        txt.value = ''; if (st.borradores) delete st.borradores[c.id]; pendiente = null; archivo.value = ''; pintarPrevia(); crecer();
         var marcar = alInstante(t, arch && arch.name);
+        enviando = false;
         if (arch) {
           var ruta = c.id + '/' + Date.now() + '-' + limpio(arch.name);
           var up = await sb.storage.from('chat').upload(ruta, arch, { contentType: arch.type || 'application/octet-stream' });
@@ -387,52 +576,63 @@
           cuerpo.adjunto = { path: ruta, nombre: arch.name, tipo: arch.type || 'application/octet-stream' };
         }
         var env = await sb.functions.invoke('enviar-mensaje', { body: cuerpo });
-        if (!env.error) { marcar('enviado'); c.ultimo_texto = t || '[Archivo]'; if (arch) abrir(c, panel, wrap, true); return; }
+        if (!env.error) { marcar('enviado'); c.ultimo_texto = t || '[Archivo]'; return; }
         marcar('error');
-        if (!txt.value) txt.value = t;
+        if (!txt.value) { txt.value = t; crecer(); }
         var info = await leerError(env.error);
         if (!(info.codigo === 'fuera_ventana' && c.canal === 'whatsapp')) { A.toast(info.error || 'No se pudo enviar.', 'error'); return; }
         if (!confirm('Pasaron más de 24 horas desde su último mensaje, así que WhatsApp no deja escribirle desde el CRM con texto libre. ¿Abrir tu WhatsApp con el mensaje listo?')) return;
-        txt.value = '';
+        txt.value = ''; crecer();
       } else {
-        txt.value = '';
-        alInstante(t)('');
+        txt.value = ''; crecer();
+        alInstante(t)('enviado');
       }
       if (c.canal === 'whatsapp' || c.canal === 'sms') window.open(A.wa(c.contacto, t), '_blank', 'noopener');
-      // Se guarda en segundo plano (las dos cosas a la vez)
       Promise.all([
         sb.from('mensajes_chat').insert({ conversacion_id: c.id, direccion: 'saliente', texto: t }),
         sb.from('conversaciones').update({ ultimo_texto: t.slice(0, 200), ultimo_at: new Date().toISOString() }).eq('id', c.id)
       ]).then(function (x) { if (x[0].error) A.toast('No se pudo guardar el mensaje en el CRM.', 'error'); });
-    }, title: cerrada ? 'Responder en Meta Business Suite' : directo ? 'Enviar por ' + (CANAL[c.canal] || CANAL.sms).n + ' (Enter)' : c.canal === 'whatsapp' ? 'Abrir tu WhatsApp con el mensaje listo' : 'Registrar la respuesta en el CRM' }, [logo(c.canal, 'icon-sm'), el('span', { text: cerrada ? 'Abrir Meta' : directo || c.canal === 'whatsapp' ? 'Enviar' : 'Registrar' })]);
-    // Como en WhatsApp: Enter envía y Shift + Enter hace un salto de línea (en el celular, Enter sigue siendo salto de línea)
+    }, title: cerrada ? 'Responder en Meta Business Suite' : directo ? 'Enviar (Enter)' : c.canal === 'whatsapp' ? 'Abrir tu WhatsApp con el mensaje listo' : 'Registrar la respuesta en el CRM' }, [A.icon(cerrada ? 'i-external' : 'i-send', 'icon-sm')]);
+    function pintarBoton() { enviar.classList.toggle('listo', !!(txt.value.trim() || pendiente)); }
+    // Como en WhatsApp: Enter envía y Shift + Enter hace un salto de línea (en el celular, Enter es salto de línea)
     txt.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey) return;
       if (!(e.ctrlKey || e.metaKey) && matchMedia('(pointer: coarse)').matches) return;
-      e.preventDefault(); if (!enviar.disabled) enviar.click();
+      e.preventDefault(); enviar.click();
     });
-    dst.appendChild(el('div', { class: 'chat-f' }, [
-      cerrada ? el('div', { class: 'alert warn chat-aviso', title: 'Contéstale desde Meta Business Suite (el botón la abre) o espera a que vuelva a escribir.' }, [A.icon('i-alert', 'icon-sm'), 'Pasaron más de 24 h desde su último mensaje: Meta no deja responder desde el CRM. Contesta en Meta Business Suite.']) : null,
-      cajaIA(c, txt, integ, crecer), chips, previa, archivo,
-      el('div', { class: 'chat-esc' }, [clip, txt, enviar])
+    cuerpoChat.appendChild(el('div', { class: 'chat-f' }, [
+      cerrada ? el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'Pasaron más de 24 h desde su último mensaje: Meta no deja responder desde el CRM. Contesta en Meta Business Suite.']) : null,
+      !directo && c.canal === 'whatsapp' ? el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'WhatsApp no está conectado al CRM: al enviar se abre tu WhatsApp con el mensaje listo. Conéctalo en Ajustes → Integraciones.']) : null,
+      menu, previa, archivo,
+      el('div', { class: 'chat-esc' }, [
+        el('button', { type: 'button', class: 'wa-ib wa-ib-menu', 'aria-label': 'Emojis', title: 'Emojis', onclick: function () { abrirMenu('emoji'); } }, [el('span', { class: 'wa-emo-ic', text: '🙂' })]),
+        el('button', { type: 'button', class: 'wa-ib wa-ib-menu', 'aria-label': 'Respuestas rápidas', title: 'Respuestas rápidas', onclick: function () { abrirMenu('rapidas'); } }, [A.icon('i-zap', 'icon-sm')]),
+        clip, el('div', { class: 'wa-caja' }, [txt]), enviar
+      ])
     ]));
-    if (refresco) { panel.replaceChildren(dst); msgs.scrollTop = msgs.scrollHeight; }
-    else txt.focus({ preventScroll: true });
-    if (borrador) crecer();
+    function pintarInfo() {
+      info.innerHTML = '';
+      info.appendChild(el('div', { class: 'wa-info-h' }, [el('b', { text: 'Datos del contacto' }), el('button', { type: 'button', class: 'wa-ib', 'aria-label': 'Cerrar', onclick: function () { botonInfo.click(); } }, [A.icon('i-x', 'icon-sm')])]));
+      info.appendChild(el('div', { class: 'wa-info-p' }, [avatarConv(c, true), el('b', { text: nombre }), el('span', { class: 'muted', text: detalleConv(c) })]));
+      info.appendChild(barraProspecto(c, panel, wrap));
+      info.appendChild(cajaIA(c, txt, integ0, crecer));
+    }
+    pintarInfo();
+    if (txt.value) crecer();
+    if (!matchMedia('(pointer: coarse)').matches) txt.focus({ preventScroll: true });
   }
 
-  var MARCA = { enviando: ' · enviando…', enviado: ' · ✓', entregado: ' · ✓✓', leido: ' · ✓✓ leído', error: ' · no se envió' };
-  function burbuja(c, m, urlDe) {
+  function burbuja(c, m, urlDe, seguido) {
     var hora = new Date(m.created_at).toLocaleTimeString('es-US', { hour: 'numeric', minute: '2-digit' });
-    var marca = m.direccion === 'saliente' ? MARCA[m.estado] || '' : '';
     var adj = m.adjuntos || [];
     var texto = m.texto || '';
     // «[Foto]», «[Archivo] nombre»…: con el archivo a la vista sobra la etiqueta
     if (adj.length) { texto = texto.replace(/^\[[^\]]+\]\s*/, ''); if (adj[0] && texto === adj[0].nombre) texto = ''; }
-    return el('div', { class: 'bub ' + (m.direccion === 'entrante' ? 'in' : 'out') + (m.estado === 'error' ? ' err' : '') + (m.estado === 'enviando' ? ' enviando' : '') + (adj.length ? ' con-adj' : '') }, [
+    var sale = m.direccion !== 'entrante';
+    return el('div', { class: 'bub ' + (sale ? 'out' : 'in') + (seguido ? ' seg' : '') + (m.estado === 'error' ? ' err' : '') + (adj.length ? ' con-adj' : '') }, [
       adj.length ? el('div', { class: 'adjs' }, adj.map(function (a) { return verAdjunto(c, m, a, urlDe[a.path]); })) : null,
       texto ? el('p', { text: texto }) : null,
-      el('span', { text: hora + (m.automatico ? ' · automático' : '') + marca })
+      el('span', { class: 'wa-meta' }, [m.automatico ? el('em', { text: 'automático' }) : null, el('span', { text: hora }), sale ? palomitas(m.estado || 'enviado') : null])
     ]);
   }
 
