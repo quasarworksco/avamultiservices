@@ -22,7 +22,10 @@
       t.hecha = chk.checked;
       fila.classList.toggle('done', chk.checked);
       A.contarTareas();
-      if (chk.checked) A.toast('Tarea completada.');
+      if (chk.checked) A.deshacible('Tarea completada', async function () {
+        var r = await sb.from('tareas').update({ hecha: false, hecha_at: null }).eq('id', t.id); if (r.error) throw r.error;
+        t.hecha = false; A.contarTareas(); if (alCambiar) alCambiar();
+      });
       if (alCambiar) setTimeout(alCambiar, 350);
     });
     var tarde = !t.hecha && t.fecha && t.fecha < hoy;
@@ -76,6 +79,11 @@
         if (res.error) { A.toast('No se pudo eliminar.', 'error'); return false; }
         A.contarTareas();
         if (alGuardar) alGuardar();
+        var copia = Object.assign({}, t); delete copia.clientes;
+        A.deshacible('Tarea eliminada', async function () {
+          var r = await sb.from('tareas').insert(copia); if (r.error) throw r.error;
+          A.contarTareas(); if (alGuardar) alGuardar();
+        });
       },
       borrarTexto: 'Eliminar tarea'
     });
@@ -165,7 +173,11 @@
     chk.addEventListener('change', async function () {
       var u = await sb.from('tareas').update({ hecha: chk.checked, hecha_at: chk.checked ? new Date().toISOString() : null }).eq('id', t.id);
       if (u.error) { chk.checked = !chk.checked; A.toast('No se pudo actualizar.', 'error'); return; }
-      A.contarTareas(); if (chk.checked) A.toast('Tarea completada.'); setTimeout(cargar, 300);
+      A.contarTareas(); setTimeout(cargar, 300);
+      if (chk.checked) A.deshacible('Tarea completada', async function () {
+        var r = await sb.from('tareas').update({ hecha: false, hecha_at: null }).eq('id', t.id); if (r.error) throw r.error;
+        A.contarTareas(); cargar();
+      });
     });
     var meta = [];
     if (opc.fecha && t.fecha) meta.push(el('span', { class: 'tb-f' + (tarde ? ' tarde' : t.fecha === hoy ? ' hoy' : ''), text: t.fecha === hoy ? 'Hoy' : (tarde ? 'Venció ' : '') + A.fecha(t.fecha) }));
@@ -190,9 +202,16 @@
     nodo.addEventListener('drop', async function (e) {
       e.preventDefault(); nodo.classList.remove('sobre');
       var id = e.dataTransfer.getData('text/plain'); if (!id) return;
+      var t = (ui.porId || {})[id], antes = {};
+      Object.keys(cambios).forEach(function (k) { antes[k] = t ? t[k] : null; });
+      if (t && Object.keys(cambios).every(function (k) { return (t[k] || null) === (cambios[k] || null); })) return;
       var u = await sb.from('tareas').update(cambios).eq('id', id);
       if (u.error) { A.toast('No se pudo mover la tarea.', 'error'); return; }
-      A.toast(aviso); A.contarTareas(); cargar();
+      A.contarTareas(); cargar();
+      A.deshacible(aviso.replace(/\.$/, ''), async function () {
+        var r = await sb.from('tareas').update(antes).eq('id', id); if (r.error) throw r.error;
+        A.contarTareas(); cargar();
+      });
     });
     return nodo;
   }
@@ -203,6 +222,7 @@
     if (!A.puede('tareas')) q = q.eq('asignada_a', A.yo().user_id);
     var r = await q;
     if (r.error) { ui.list.innerHTML = ''; ui.list.appendChild(el('div', { class: 'empty', text: 'No se pudieron cargar los pendientes.' })); return null; }
+    ui.porId = {}; (r.data || []).forEach(function (t) { ui.porId[t.id] = t; });
     return r.data || [];
   }
 

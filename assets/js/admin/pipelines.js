@@ -131,7 +131,10 @@
       var antes = o.etapa; o.etapa = etapa; o.etapa_at = new Date().toISOString(); pintar();
       var u = await sb.from('oportunidades').update({ etapa: etapa }).eq('id', o.id);
       if (u.error) { o.etapa = antes; pintar(); A.toast('No se pudo mover la tarjeta.', 'error'); return; }
-      A.toast((o.nombre || 'Tarjeta') + ' → ' + nombreEtapa(pipe, etapa));
+      A.deshacible((o.nombre || 'Tarjeta') + ' → ' + nombreEtapa(pipe, etapa), async function () {
+        var r = await sb.from('oportunidades').update({ etapa: antes }).eq('id', o.id); if (r.error) throw r.error;
+        o.etapa = antes; pintar();
+      });
     }
     var espera = null;
     buscar.addEventListener('input', function () { clearTimeout(espera); espera = setTimeout(function () { st.buscar = buscar.value; pintar(); }, 150); });

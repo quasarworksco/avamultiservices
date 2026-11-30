@@ -115,8 +115,49 @@
   }
   window.addEventListener('beforeunload', function () { pendientes.slice().forEach(function (p) { p.correr(); }); });
 
+  /* Cambio ya hecho con «Deshacer» por unos segundos (mover, completar, cancelar…).
+     revertir() lo deja como estaba. alTerminar() (opcional) corre solo si nadie deshizo, al cerrarse el aviso:
+     sirve para lo que no tiene vuelta atrás (por ejemplo, desactivar un enlace de pago). */
+  function deshacible(texto, revertir, opc) {
+    opc = opc || {};
+    var segundos = opc.segundos || 7, listo = false, int = null;
+    var cuenta = el('b', { class: 'ud-n', text: String(segundos) }), barra = el('i');
+    var nodo = el('div', { class: 'undo', role: 'status' }, [el('span', { class: 'ud-t', text: texto }), cuenta,
+      el('button', { type: 'button', text: 'Deshacer', onclick: async function () {
+        if (listo) return; listo = true; clearInterval(int); nodo.remove();
+        try { await revertir(); toast('Se deshizo el cambio.'); } catch (e) { toast('No se pudo deshacer: ' + ((e && e.message) || 'intenta de nuevo'), 'error'); }
+      } }), el('span', { class: 'ud-bar' }, [barra])]);
+    document.querySelectorAll('.toast').forEach(function (n) { n.remove(); });
+    // Máximo dos avisos a la vez: el más viejo se da por terminado
+    var viejos = document.querySelectorAll('.undo');
+    if (viejos.length > 1) { var c0 = viejos[0].querySelector('.ud-cerrar'); if (c0) c0.click(); else viejos[0].remove(); }
+    document.body.appendChild(nodo);
+    barra.style.transitionDuration = segundos + 's';
+    requestAnimationFrame(function () { requestAnimationFrame(function () { barra.style.width = '0%'; }); });
+    var fin = Date.now() + segundos * 1000;
+    function cerrar() { if (listo) return; listo = true; clearInterval(int); nodo.remove(); if (opc.alTerminar) opc.alTerminar(); }
+    nodo.appendChild(el('button', { class: 'ud-cerrar', type: 'button', hidden: true, onclick: cerrar }));
+    int = setInterval(function () { var r = Math.ceil((fin - Date.now()) / 1000); if (r <= 0) cerrar(); else cuenta.textContent = String(r); }, 250);
+    if (opc.alTerminar) pendientes.push({ correr: cerrar });
+  }
+
+  /* Evita el doble clic: el mismo botón no responde dos veces seguidas en menos de 0,8 s,
+     y no se abren dos ventanas iguales por un doble clic. */
+  document.addEventListener('click', function (e) {
+    // Solo botones de acción (guardar, enviar, cobrar, agregar…); flechas, pestañas y filtros responden siempre
+    var b = e.target.closest && e.target.closest('button.btn, button.mini-btn, button.link-btn, button.tb-add, a.btn');
+    if (!b || b.type === 'submit') return;
+    var ahora = Date.now();
+    if (b._ultimoClic && ahora - b._ultimoClic < 800) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    b._ultimoClic = ahora;
+  }, true);
+  document.addEventListener('dblclick', function (e) { if (e.target.closest && e.target.closest('button, [role="button"], .tb-card, .pl-card, .kcard')) e.preventDefault(); }, true);
+
   /* Modal con formulario. campos: [{k, label, type, options, full, required, value, placeholder}] */
+  var ultimoModal = null;
   function modal(o) {
+    // Doble clic: si se acaba de abrir la misma ventana, no se abre otra
+    if (ultimoModal && ultimoModal.titulo === o.titulo && Date.now() - ultimoModal.t < 700 && document.body.contains(ultimoModal.bg)) return ultimoModal.api;
     var form = el('form', { class: 'modal-card', novalidate: true });
     var bg = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, [form]);
     var aviso = el('div', { class: 'msg', hidden: true });
@@ -180,7 +221,9 @@
     document.body.appendChild(bg);
     var primero = form.querySelector('input,select,textarea');
     if (primero && window.innerWidth > 760) primero.focus();
-    return { cerrar: cerrar, inputs: inputs, aviso: aviso };
+    var api = { cerrar: cerrar, inputs: inputs, aviso: aviso };
+    ultimoModal = { titulo: o.titulo, t: Date.now(), bg: bg, api: api };
+    return api;
   }
 
   /* Panel lateral de detalle */
@@ -454,7 +497,7 @@
   window.AVA = {
     sb: sb, el: el, icon: icon, fecha: fecha, hace: hace, dinero: dinero, iniciales: iniciales, nombreDe: nombreDe,
     hoyISO: hoyISO, soloDigitos: soloDigitos, msg: msg, toast: toast, modal: modal, drawer: drawer, cerrarDrawer: cerrarDrawer,
-    ventanaClave: ventanaClave, conDeshacer: conDeshacer, seccion: seccion, cabecera: cabecera, SERVICIOS: SERVICIOS, ORIGENES: ORIGENES, PERMISOS: PERMISOS, ROLES: ROLES, esFinal: esFinal,
+    ventanaClave: ventanaClave, conDeshacer: conDeshacer, deshacible: deshacible, seccion: seccion, cabecera: cabecera, SERVICIOS: SERVICIOS, ORIGENES: ORIGENES, PERMISOS: PERMISOS, ROLES: ROLES, esFinal: esFinal,
     serviciosVisibles: function () { return Object.keys(SERVICIOS).filter(function (k) { return !SERVICIOS[k].oculto; }); },
     puede: puede, yo: function () { return me; }, equipo: equipo, limpiarEquipo: function () { equipoCache = null; },
     clientesBasicos: clientesBasicos,
