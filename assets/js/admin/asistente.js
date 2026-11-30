@@ -1,18 +1,19 @@
-/* Panel CRM — Asistente: chat para preguntar por ventas, cobros, citas y pendientes con los datos del CRM,
-   y ver los resúmenes diario, semanal y mensual (los mismos que llegan al WhatsApp de la oficina).
-   Solo para quien tiene permiso de Cobros. A la IA solo le llegan cifras y nombres cortos. */
+/* Panel CRM — Asistente: chat del equipo para preguntar todo lo del negocio (pendientes de cada persona, casos, citas,
+   servicios, prospectos…) y, con permiso de Cobros, ventas, cobros y los resúmenes diario, semanal y mensual.
+   Solo habla del negocio. A la IA solo le llegan cifras y nombres cortos. */
 (function () {
   'use strict';
   var A = window.AVA, el = A.el, sb = A.sb;
   var historial = [], panel = null, lista = null, caja = null, ocupado = false;
-  var RAPIDAS = [
-    ['☀️ Resumen de hoy', { resumen: 'diario' }],
-    ['📊 Semana', { resumen: 'semanal' }],
-    ['🗓️ Mes pasado', { resumen: 'mensual' }],
-    ['¿Cuánto vendimos este mes?'],
-    ['¿Qué facturas están vencidas?'],
-    ['¿Qué pendientes hay para hoy?']
-  ];
+  function rapidas() {
+    var L = [['✅ Pendientes de hoy', null, '¿Qué pendientes hay para hoy y cuáles están vencidos? Agrúpalos por persona.'],
+      ['👥 Pendientes del equipo', null, '¿Cuántos pendientes tiene cada persona del equipo y qué es lo más urgente?'],
+      ['📅 Citas de la semana', null, '¿Qué citas hay en los próximos 7 días?'],
+      ['📂 Casos detenidos', null, '¿Qué casos llevan más de 7 días sin movimiento y quién los lleva?']];
+    if (A.puede('cobros')) L.unshift(['☀️ Resumen de hoy', { resumen: 'diario' }], ['📊 Semana', { resumen: 'semanal' }], ['🗓️ Mes pasado', { resumen: 'mensual' }]);
+    if (A.puede('cobros')) L.push(['💵 Ventas del mes', null, '¿Cuánto vendimos este mes y cómo vamos contra el mes pasado?']);
+    return L;
+  }
 
   // Texto de WhatsApp (*negrita*, _cursiva_) a HTML seguro
   function formato(t) {
@@ -61,17 +62,17 @@
     panel = el('section', { class: 'as-panel', role: 'dialog', 'aria-label': 'Asistente AVA' }, [
       el('header', { class: 'as-head' }, [
         el('span', { class: 'as-avatar', text: '✨' }),
-        el('div', null, [el('b', { text: 'Asistente AVA' }), el('small', { text: 'Ventas, cobros, citas y pendientes' })]),
+        el('div', null, [el('b', { text: 'Asistente AVA' }), el('small', { text: 'Todo lo del negocio AVA' })]),
         el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: cerrar, html: '<svg class="icon icon-sm"><use href="#i-x"/></svg>' })
       ]),
       lista,
-      el('div', { class: 'as-rapidas' }, RAPIDAS.map(function (q) {
-        return el('button', { type: 'button', class: 'as-chip', text: q[0], onclick: function () { preguntar(q[0], q[1]); } });
+      el('div', { class: 'as-rapidas' }, rapidas().map(function (q) {
+        return el('button', { type: 'button', class: 'as-chip', text: q[0], onclick: function () { preguntar(q[2] || q[0], q[1]); } });
       })),
       el('div', { class: 'as-pie' }, [caja, enviar])
     ]);
     document.body.appendChild(panel);
-    if (!historial.length) burbuja('ia', '¡Hola! Soy el asistente de AVA. Pregúntame por ventas, facturas por cobrar, citas o pendientes. Los resúmenes también te llegan al WhatsApp de la oficina cada mañana.\n\n_Antes de cobrarle a alguien, verifica en Cobros que no haya pagado ya._');
+    if (!historial.length) burbuja('ia', '¡Hola, ' + ((A.yo() && A.yo().nombre) || '').split(' ')[0] + '! Soy el asistente de AVA. Pregúntame lo que necesites del negocio: pendientes de cada persona, casos, citas, servicios o prospectos' + (A.puede('cobros') ? ', y también ventas y cobros.\n\n_Antes de cobrarle a alguien, verifica en Cobros que no haya pagado ya._' : '.'));
     else historial.forEach(function (h) { burbuja(h.rol === 'yo' ? 'yo' : 'ia', h.texto); });
     document.addEventListener('keydown', esc);
     setTimeout(function () { caja.focus(); }, 50);
@@ -85,7 +86,7 @@
   var intentos = 0, t = setInterval(function () {
     intentos++;
     var yo = A.yo && A.yo();
-    if (yo) { boton.hidden = !A.puede('cobros'); clearInterval(t); }
+    if (yo) { boton.hidden = false; clearInterval(t); }
     else if (intentos > 120) clearInterval(t);
   }, 500);
   A.asistente = { abrir: abrir };

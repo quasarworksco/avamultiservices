@@ -81,29 +81,194 @@
     });
   };
 
+  /* ---------- Pendientes del equipo: por persona, por semana o en lista ---------- */
+  var COLORES = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2', '#dc2626'];
+  var VISTAS = [['equipo', 'Por persona'], ['semana', 'Semana'], ['lista', 'Lista']];
+  function leerVista() { try { return localStorage.getItem('ava_tar_vista'); } catch (_) { return null; } }
+  function iniciales(n) { return String(n || '?').split(' ').filter(Boolean).slice(0, 2).map(function (x) { return x[0]; }).join('').toUpperCase(); }
+  function isoDe(d) { return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); }
+  function lunesDe(iso) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDe(d); }
+  function masDias(iso, n) { var d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return isoDe(d); }
+  var tactil = function () { return matchMedia('(pointer: coarse)').matches; };
+  var DIAS_C = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
   A.vista('tareas', {
     permiso: null,
     render: async function (cont) {
       var equipo = await A.equipo();
-      ui.eq = {};
-      equipo.forEach(function (m) { ui.eq[m.user_id] = m.nombre; });
-      var quien = el('select', { class: 'input', 'aria-label': 'De quién', onchange: function () { st.quien = this.value; cargar(); } },
-        [el('option', { value: 'yo', text: 'Mis tareas' }), el('option', { value: '', text: 'Todo el equipo' })].concat(equipo.map(function (m) { return el('option', { value: m.user_id, text: m.nombre }); })));
-      quien.value = st.quien;
-      if (!A.puede('tareas')) quien.disabled = true;
-      var hechas = el('input', { type: 'checkbox', onchange: function () { st.hechas = this.checked; cargar(); } });
-      hechas.checked = st.hechas;
-      ui.list = el('div', { class: 'task-groups' });
-      cont.appendChild(A.cabecera('Organización', 'Tareas', 'y vencimientos', [
+      ui.eq = {}; ui.color = {};
+      equipo.forEach(function (m, i) { ui.eq[m.user_id] = m.nombre; ui.color[m.user_id] = COLORES[i % COLORES.length]; });
+      ui.equipo = equipo;
+      if (!st.vista) st.vista = leerVista() || (A.puede('tareas') ? 'equipo' : 'lista');
+      if (!st.semana) st.semana = lunesDe(A.hoyISO());
+      cont.appendChild(A.cabecera('Organización', 'Pendientes', 'del equipo', [
         A.puede('tareas') ? el('button', { class: 'btn btn-dark btn-sm', onclick: function () { A.editarTarea(null, cargar); } }, [A.icon('i-plus'), el('span', { text: 'Nueva tarea' })]) : null
       ]));
-      cont.appendChild(el('div', { class: 'tools' }, [quien, el('label', { class: 'check', style: 'height:44px' }, [hechas, 'Mostrar completadas'])]));
+      ui.tools = el('div', { class: 'tools tb-tools' });
+      ui.list = el('div', { class: 'task-groups' });
+      cont.appendChild(ui.tools);
       cont.appendChild(ui.list);
       cargar();
     }
   });
 
-  async function cargar() {
+  function pintarTools() {
+    ui.tools.innerHTML = '';
+    var seg = el('div', { class: 'seg', role: 'tablist', 'aria-label': 'Cómo ver los pendientes' }, VISTAS.map(function (v) {
+      return el('button', { type: 'button', role: 'tab', class: st.vista === v[0] ? 'on' : '', 'aria-selected': String(st.vista === v[0]), text: v[1], onclick: function () {
+        st.vista = v[0]; try { localStorage.setItem('ava_tar_vista', v[0]); } catch (_) { /* */ } cargar();
+      } });
+    }));
+    ui.tools.appendChild(seg);
+    if (st.vista === 'lista') {
+      var quien = el('select', { class: 'input', 'aria-label': 'De quién', onchange: function () { st.quien = this.value; cargar(); } },
+        [el('option', { value: 'yo', text: 'Mis tareas' }), el('option', { value: '', text: 'Todo el equipo' })].concat(ui.equipo.map(function (m) { return el('option', { value: m.user_id, text: m.nombre }); })));
+      quien.value = st.quien;
+      if (!A.puede('tareas')) quien.disabled = true;
+      var hechas = el('input', { type: 'checkbox', onchange: function () { st.hechas = this.checked; cargar(); } });
+      hechas.checked = st.hechas;
+      ui.tools.append(quien, el('label', { class: 'check', style: 'height:44px' }, [hechas, 'Mostrar completadas']));
+    }
+    if (st.vista === 'semana') {
+      var fin = masDias(st.semana, 6);
+      ui.tools.append(
+        el('div', { class: 'tw-nav' }, [
+          el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Semana anterior', onclick: function () { st.semana = masDias(st.semana, -7); cargar(); }, html: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>' }),
+          el('b', { text: A.fecha(st.semana) + ' – ' + A.fecha(fin) }),
+          el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Semana siguiente', onclick: function () { st.semana = masDias(st.semana, 7); cargar(); }, html: '<svg class="icon icon-sm" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2"/></svg>' }),
+          el('button', { class: 'mini-btn', type: 'button', text: 'Hoy', onclick: function () { st.semana = lunesDe(A.hoyISO()); cargar(); } })
+        ]));
+      if (A.puede('tareas')) {
+        ui.tools.appendChild(el('div', { class: 'tw-personas' }, [{ user_id: '', nombre: 'Todos' }].concat(ui.equipo).map(function (m) {
+          var on = (st.persona || '') === m.user_id;
+          var b = el('button', { type: 'button', class: 'tw-chip' + (on ? ' on' : ''), onclick: function () { st.persona = m.user_id; cargar(); } }, [
+            m.user_id ? el('i', { style: 'background:' + ui.color[m.user_id] }) : null, el('span', { text: m.user_id ? m.nombre.split(' ')[0] : 'Todos' })]);
+          return b;
+        })));
+      }
+    }
+  }
+
+  function cargar() {
+    pintarTools();
+    if (st.vista === 'equipo') return cargarEquipo();
+    if (st.vista === 'semana') return cargarSemana();
+    return cargarLista();
+  }
+
+  // Tarjeta arrastrable (se puede pasar a otra persona o a otro día)
+  function tarjeta(t, opc) {
+    var hoy = A.hoyISO(), tarde = !t.hecha && t.fecha && t.fecha < hoy;
+    var chk = el('input', { type: 'checkbox', 'aria-label': 'Marcar como hecha' });
+    chk.checked = t.hecha;
+    chk.addEventListener('click', function (e) { e.stopPropagation(); });
+    chk.addEventListener('change', async function () {
+      var u = await sb.from('tareas').update({ hecha: chk.checked, hecha_at: chk.checked ? new Date().toISOString() : null }).eq('id', t.id);
+      if (u.error) { chk.checked = !chk.checked; A.toast('No se pudo actualizar.', 'error'); return; }
+      A.contarTareas(); if (chk.checked) A.toast('Tarea completada.'); setTimeout(cargar, 300);
+    });
+    var meta = [];
+    if (opc.fecha && t.fecha) meta.push(el('span', { class: 'tb-f' + (tarde ? ' tarde' : t.fecha === hoy ? ' hoy' : ''), text: t.fecha === hoy ? 'Hoy' : (tarde ? 'Venció ' : '') + A.fecha(t.fecha) }));
+    if (opc.fecha && !t.fecha) meta.push(el('span', { class: 'tb-f', text: 'Sin fecha' }));
+    if (t.clientes) meta.push(el('span', { class: 'tb-cli', text: A.nombreDe(t.clientes) }));
+    if (opc.persona && t.asignada_a) meta.push(el('span', { class: 'tb-quien', title: ui.eq[t.asignada_a] || '', style: 'background:' + (ui.color[t.asignada_a] || '#888'), text: iniciales(ui.eq[t.asignada_a]) }));
+    var card = el('div', { class: 'tb-card' + (t.hecha ? ' hecha' : '') + (tarde ? ' tarde' : ''), draggable: A.puede('tareas') ? 'true' : 'false', tabindex: '0', role: 'button',
+      'aria-label': t.titulo, onclick: function () { A.editarTarea(t, cargar); }, onkeydown: function (e) { if (e.key === 'Enter') A.editarTarea(t, cargar); } }, [
+      el('label', { class: 'tick-box', onclick: function (e) { e.stopPropagation(); } }, [chk, el('span')]),
+      el('div', { class: 'tb-b' }, [el('div', { class: 'tb-t', text: t.titulo }), meta.length ? el('div', { class: 'tb-m' }, meta) : null])
+    ]);
+    if (opc.color && t.asignada_a) card.style.borderLeftColor = ui.color[t.asignada_a] || '';
+    card.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; card.classList.add('arrastrando'); });
+    card.addEventListener('dragend', function () { card.classList.remove('arrastrando'); });
+    return card;
+  }
+  // Zona donde se puede soltar una tarjeta
+  function zona(nodo, cambios, aviso) {
+    if (!A.puede('tareas')) return nodo;
+    nodo.addEventListener('dragover', function (e) { e.preventDefault(); nodo.classList.add('sobre'); });
+    nodo.addEventListener('dragleave', function (e) { if (!nodo.contains(e.relatedTarget)) nodo.classList.remove('sobre'); });
+    nodo.addEventListener('drop', async function (e) {
+      e.preventDefault(); nodo.classList.remove('sobre');
+      var id = e.dataTransfer.getData('text/plain'); if (!id) return;
+      var u = await sb.from('tareas').update(cambios).eq('id', id);
+      if (u.error) { A.toast('No se pudo mover la tarea.', 'error'); return; }
+      A.toast(aviso); A.contarTareas(); cargar();
+    });
+    return nodo;
+  }
+
+  async function traer(desde, hasta) {
+    var q = sb.from('tareas').select('*, clientes(id,nombre,apellidos)').order('fecha', { nullsFirst: false }).order('created_at').limit(1500);
+    q = desde ? q.or('hecha.eq.false,and(fecha.gte.' + desde + ',fecha.lte.' + hasta + ')') : q.eq('hecha', false);
+    if (!A.puede('tareas')) q = q.eq('asignada_a', A.yo().user_id);
+    var r = await q;
+    if (r.error) { ui.list.innerHTML = ''; ui.list.appendChild(el('div', { class: 'empty', text: 'No se pudieron cargar los pendientes.' })); return null; }
+    return r.data || [];
+  }
+
+  async function cargarEquipo() {
+    ui.list.innerHTML = ''; ui.list.appendChild(el('div', { class: 'empty', text: 'Cargando pendientes…' }));
+    var L = await traer(); if (!L) return;
+    var hoy = A.hoyISO();
+    var personas = A.puede('tareas') ? ui.equipo.slice() : ui.equipo.filter(function (m) { return m.user_id === A.yo().user_id; });
+    if (L.some(function (t) { return !t.asignada_a; })) personas.push({ user_id: null, nombre: 'Sin asignar' });
+    var tablero = el('div', { class: 'tb-board' });
+    personas.forEach(function (m) {
+      var suyas = L.filter(function (t) { return (t.asignada_a || null) === m.user_id; });
+      var venc = suyas.filter(function (t) { return t.fecha && t.fecha < hoy; }).length, deHoy = suyas.filter(function (t) { return t.fecha === hoy; }).length;
+      var cuerpo = el('div', { class: 'tb-cuerpo' }, suyas.length ? suyas.map(function (t) { return tarjeta(t, { fecha: true }); }) : [el('div', { class: 'tb-vacio', text: 'Sin pendientes 🎉' })]);
+      var col = el('section', { class: 'tb-col', 'aria-label': m.nombre }, [
+        el('header', { class: 'tb-h' }, [
+          el('span', { class: 'tb-av', style: 'background:' + (ui.color[m.user_id] || '#9a948a'), text: m.user_id ? iniciales(m.nombre) : '?' }),
+          el('div', null, [el('b', { text: m.nombre }), el('small', { text: suyas.length + ' pendiente' + (suyas.length === 1 ? '' : 's') })]),
+          el('div', { class: 'tb-badges' }, [venc ? el('span', { class: 'tb-badge rojo', title: 'Vencidas', text: venc }) : null, deHoy ? el('span', { class: 'tb-badge ambar', title: 'Para hoy', text: deHoy }) : null])
+        ]),
+        cuerpo,
+        A.puede('tareas') && m.user_id ? el('button', { class: 'tb-add', type: 'button', onclick: function () { A.editarTarea(null, cargar, { asignada_a: m.user_id, fecha: hoy }); } }, [A.icon('i-plus', 'icon-sm'), el('span', { text: 'Agregar' })]) : null
+      ]);
+      zona(col, { asignada_a: m.user_id }, 'Tarea pasada a ' + m.nombre.split(' ')[0] + '.');
+      tablero.appendChild(col);
+    });
+    ui.list.innerHTML = '';
+    if (A.puede('tareas')) ui.list.appendChild(el('p', { class: 'muted tb-ayuda', text: tactil() ? 'Toca una tarea para editarla, cambiarle la fecha o pasarla a otra persona.' : 'Arrastra una tarea a otra persona para reasignarla. Toca una tarea para editarla.' }));
+    ui.list.appendChild(tablero);
+    A.contarTareas();
+  }
+
+  async function cargarSemana() {
+    ui.list.innerHTML = ''; ui.list.appendChild(el('div', { class: 'empty', text: 'Cargando la semana…' }));
+    var ini = st.semana, fin = masDias(ini, 6), hoy = A.hoyISO();
+    var L = await traer(ini, fin); if (!L) return;
+    if (st.persona) L = L.filter(function (t) { return t.asignada_a === st.persona; });
+    var atrasadas = L.filter(function (t) { return !t.hecha && t.fecha && t.fecha < ini; });
+    var sinFecha = L.filter(function (t) { return !t.hecha && !t.fecha; });
+    ui.list.innerHTML = '';
+    if (atrasadas.length || sinFecha.length) {
+      var bandeja = el('div', { class: 'tw-bandeja' });
+      if (atrasadas.length) bandeja.appendChild(el('details', { class: 'tw-grupo rojo', open: atrasadas.length <= 6 || null }, [el('summary', { text: 'Atrasadas de semanas anteriores · ' + atrasadas.length }),
+        el('div', { class: 'tw-fila' }, atrasadas.map(function (t) { return tarjeta(t, { fecha: true, persona: true, color: true }); }))]));
+      if (sinFecha.length) bandeja.appendChild(zona(el('details', { class: 'tw-grupo' }, [el('summary', { text: 'Sin fecha · ' + sinFecha.length }),
+        el('div', { class: 'tw-fila' }, sinFecha.map(function (t) { return tarjeta(t, { persona: true, color: true }); }))]), { fecha: null }, 'Tarea sin fecha.'));
+      ui.list.appendChild(bandeja);
+    }
+    var grid = el('div', { class: 'tw-grid' });
+    for (var i = 0; i < 7; i++) {
+      var dia = masDias(ini, i);
+      var delDia = L.filter(function (t) { return t.fecha === dia; }).sort(function (a, b) { return (a.hecha ? 1 : 0) - (b.hecha ? 1 : 0); });
+      var col = el('section', { class: 'tw-dia' + (dia === hoy ? ' hoy' : '') + (dia < hoy ? ' pasado' : ''), 'aria-label': DIAS_C[i] + ' ' + A.fecha(dia) }, [
+        el('header', null, [el('span', { text: DIAS_C[i] }), el('b', { text: String(Number(dia.slice(8))) }), delDia.length ? el('small', { text: delDia.filter(function (t) { return !t.hecha; }).length + '' }) : null]),
+        el('div', { class: 'tw-cuerpo' }, delDia.map(function (t) { return tarjeta(t, { persona: true, color: true }); })),
+        A.puede('tareas') ? el('button', { class: 'tb-add', type: 'button', 'aria-label': 'Agregar tarea el ' + A.fecha(dia), onclick: (function (d) { return function () { A.editarTarea(null, cargar, { fecha: d, asignada_a: st.persona || A.yo().user_id }); }; })(dia) }, [A.icon('i-plus', 'icon-sm')]) : null
+      ]);
+      zona(col, { fecha: dia }, 'Tarea movida al ' + DIAS_C[i].toLowerCase() + ' ' + A.fecha(dia) + '.');
+      grid.appendChild(col);
+    }
+    if (A.puede('tareas')) ui.list.appendChild(el('p', { class: 'muted tb-ayuda', text: (tactil() ? 'Toca una tarea para cambiarle la fecha.' : 'Arrastra una tarea a otro día para cambiarle la fecha.') + ' El color indica de quién es.' }));
+    ui.list.appendChild(grid);
+    A.contarTareas();
+  }
+
+  async function cargarLista() {
     ui.list.innerHTML = '';
     ui.list.appendChild(el('div', { class: 'empty', text: 'Cargando tareas…' }));
     var q = sb.from('tareas').select('*, clientes(id,nombre,apellidos)').order('fecha', { nullsFirst: false }).order('created_at').limit(1000);
