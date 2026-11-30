@@ -12,13 +12,13 @@
     ['Pagos con tarjeta (Stripe)', 'Enlaces de pago por WhatsApp y botón de pago en el portal. Cada pago entra solo a Cobros con su recibo.', 'pagos', 'i-dollar'],
     ['Llamadas desde el CRM (Twilio)', 'Marcador en el panel, llamadas entrantes, buzón de voz, grabación y resumen con IA de cada llamada.', 'llamadas', 'i-phone'],
     ['Asistente con IA (Groq)', 'Lee cada mensaje: qué servicio busca, qué tan interesado está y una respuesta sugerida que tú envías.', 'ia', 'i-sparkles'],
-    ['QuickBooks', 'Sincronizar tus cobros y la contabilidad de tus clientes.', null, 'i-calculator'],
+    ['QuickBooks Online', 'Los clientes, facturas y pagos del CRM pasan solos a la contabilidad de AVA en QuickBooks.', 'quickbooks', 'i-calculator'],
     ['Google Calendar', 'Tus citas del CRM aparecen en tu Google Calendar con aviso 30 minutos antes. Cada persona saca su enlace en Agenda → «Google Calendar».', 'calendario', 'i-calendar'],
     ['Firma electrónica', 'Contratos firmados desde el celular con nombre, firma, fecha y dispositivo.', true, 'i-edit'],
     ['Portal del cliente', 'Tus clientes ven su avance, suben documentos y firman.', true, 'i-lock'],
     ['Citas en línea', 'Reservas en avamultiservices.com/citas con recordatorio.', true, 'i-clock']
   ];
-  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático' };
+  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente' };
 
   /* ---------- WhatsApp por WAHA: estado del número y QR para vincularlo ---------- */
   var EST_WAHA = { WORKING: ['completado', 'Conectado'], SCAN_QR_CODE: ['pendiente', 'Esperando QR'], STARTING: ['pendiente', 'Iniciando…'],
@@ -81,6 +81,78 @@
     paso(true);
     if (bg) { var obs = new MutationObserver(function () { if (!document.body.contains(caja)) { obs.disconnect(); vivo = false; clearTimeout(t); if (alTerminar) waha('estado').then(alTerminar); } }); obs.observe(document.body, { childList: true }); }
     return m;
+  }
+
+  /* ---------- QuickBooks Online de AVA ---------- */
+  function qbApi(cuerpo) {
+    return sb.functions.invoke('quickbooks', { body: cuerpo }).then(async function (r) {
+      if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } return { error: e.error || 'No se pudo hablar con QuickBooks.' }; }
+      return r.data || {};
+    });
+  }
+  function tarjetaQb() {
+    var card = el('div', { class: 'card qb-card' });
+    var din = function (n) { return n == null ? '—' : A.dinero(n); };
+    async function pintar() {
+      var e = (await sb.rpc('qb_estado')).data || {};
+      card.innerHTML = '';
+      card.appendChild(el('div', { class: 'card-h' }, [el('h3', { class: 't' }, [A.icon('i-calculator', 'icon-sm'), ' QuickBooks Online']),
+        el('span', { class: 'pill ' + (e.conectado ? (e.activo ? 'completado' : 'archivado') : 'pendiente'), text: e.conectado ? (e.activo ? 'Conectado' : 'En pausa') : 'Sin conectar' })]));
+      if (!e.conectado) {
+        card.appendChild(el('p', { class: 'muted', text: 'Conecta la contabilidad de AVA: cada factura y cada pago del CRM pasan solos a QuickBooks (cada hora). No se borra ni se cambia nada de lo que ya tienes allí; los clientes con el mismo nombre se reutilizan.' }));
+        if (!A.yo() || A.yo().rol !== 'admin') return;
+        var sandbox = el('input', { type: 'checkbox' });
+        card.appendChild(el('label', { class: 'muted', style: 'display:flex;gap:8px;align-items:center;margin:10px 0;font-size:13px' }, [sandbox, el('span', { text: 'Usar la compañía de prueba (sandbox) de Intuit' })]));
+        card.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: async function (ev) {
+          ev.currentTarget.disabled = true;
+          var d = await qbApi({ tipo: 'conectar', sandbox: sandbox.checked });
+          if (d.url) location.href = d.url; else { A.toast(d.error || 'No se pudo.', 'error'); ev.currentTarget.disabled = false; }
+        } }, [A.icon('i-calculator', 'icon-sm'), el('span', { text: 'Conectar QuickBooks' })]));
+        return;
+      }
+      var filas = [
+        ['Empresa', (e.empresa || '—') + (e.entorno === 'sandbox' ? ' (prueba)' : '')],
+        ['Envía desde', A.fecha(e.desde)],
+        ['Última sincronización', e.ultimo_sync ? A.hace(e.ultimo_sync) : 'Todavía no'],
+        ['Registros enviados', String(e.enviados || 0)]
+      ];
+      card.appendChild(el('dl', { class: 'qb-datos' }, filas.map(function (f) { return el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })]); })));
+      if (e.ultimo_error) card.appendChild(el('div', { class: 'alert warn', style: 'margin:10px 0', text: e.ultimo_error }));
+      var res = el('div', { class: 'qb-res muted', text: 'Leyendo el mes en QuickBooks…' });
+      card.appendChild(res);
+      qbApi({ tipo: 'reporte' }).then(function (r) {
+        res.innerHTML = '';
+        if (r.error) { res.textContent = 'No se pudo leer el reporte: ' + r.error; return; }
+        res.appendChild(el('div', { class: 'qb-kpis' }, [['Ingresos del mes', r.ingresos], ['Gastos', r.gastos], ['Ganancia', r.ganancia]].map(function (k) {
+          return el('div', null, [el('small', { text: k[0] }), el('b', { text: din(k[1]) })]);
+        })));
+      });
+      var acciones = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px' });
+      acciones.appendChild(el('button', { class: 'mini-btn', type: 'button', text: 'Enviar ahora', onclick: async function (ev) {
+        var b = ev.currentTarget; b.disabled = true; b.textContent = 'Enviando…';
+        var d = await qbApi({ tipo: 'sincronizar' });
+        A.toast(d.error || d.motivo || ((d.enviados || 0) + ' enviados a QuickBooks' + (d.pendientes ? ' (quedan más, sigue en la próxima ronda)' : '') + (d.errores && d.errores.length ? ' · ' + d.errores.length + ' con error' : '')), d.error || (d.errores && d.errores.length) ? 'error' : '');
+        pintar();
+      } }));
+      if (A.yo() && A.yo().rol === 'admin') {
+        acciones.appendChild(el('button', { class: 'mini-btn', type: 'button', text: 'Cambiar fecha de inicio', onclick: function () {
+          A.modal({ titulo: 'Desde qué fecha enviar', ok: 'Guardar', campos: [{ k: 'desde', label: 'Facturas y pagos desde', type: 'date', value: e.desde }],
+            extra: el('p', { class: 'muted', style: 'font-size:13px', text: 'Si pones una fecha anterior, se envían también esas facturas y pagos. Revisa antes que no estén ya cargados a mano en QuickBooks para no duplicarlos.' }),
+            guardar: async function (v) { var r = await sb.rpc('qb_ajustar', { p_desde: v.desde, p_activo: null }); if (r.error) throw new Error('No se pudo guardar'); pintar(); } });
+        } }));
+        acciones.appendChild(el('button', { class: 'mini-btn', type: 'button', text: e.activo ? 'Pausar envío' : 'Reanudar envío', onclick: async function () {
+          await sb.rpc('qb_ajustar', { p_desde: null, p_activo: !e.activo }); pintar();
+        } }));
+        acciones.appendChild(el('button', { class: 'link-btn danger', type: 'button', text: 'Desconectar', onclick: async function () {
+          if (!confirm('¿Desconectar QuickBooks? Lo que ya se envió se queda en QuickBooks.')) return;
+          var d = await qbApi({ tipo: 'desconectar' }); A.toast(d.error || 'QuickBooks desconectado.', d.error ? 'error' : ''); A.limpiarIntegraciones(); pintar();
+        } }));
+      }
+      card.appendChild(acciones);
+    }
+    card.appendChild(el('div', { class: 'muted', text: 'Revisando QuickBooks…' }));
+    pintar();
+    return card;
   }
 
   A.vista('ajustes', {
@@ -189,7 +261,9 @@
         ['TWILIO_AUTH_TOKEN', 'Auth Token de Twilio', 'console.twilio.com → Account Info → Auth Token'],
         ['TWILIO_API_KEY_SID', 'API Key SID de Twilio', 'console.twilio.com → Account → API keys & tokens → Create API key (Standard) → SID (empieza con SK)'],
         ['TWILIO_API_KEY_SECRET', 'API Key Secret de Twilio', 'El «Secret» que aparece una sola vez al crear la API key'],
-        ['TWILIO_NUMERO', 'Número de Twilio de AVA', 'Phone Numbers → Active numbers (por ejemplo +12145550123). El CRM lo configura solo.']
+        ['TWILIO_NUMERO', 'Número de Twilio de AVA', 'Phone Numbers → Active numbers (por ejemplo +12145550123). El CRM lo configura solo.'],
+        ['QB_CLIENT_ID', 'Client ID de QuickBooks', 'developer.intuit.com → tu app → Keys and credentials → Client ID'],
+        ['QB_CLIENT_SECRET', 'Client Secret de QuickBooks', 'developer.intuit.com → tu app → Keys and credentials → Client Secret']
       ];
       var claveCard = el('div', { class: 'card' }, [el('h3', { class: 't', text: 'Claves de integración' }),
         el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Stripe y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
@@ -218,8 +292,11 @@
           el('button', { class: 'mini-btn', type: 'button', text: 'Generar Franchise Tax ' + new Date().getFullYear(), onclick: async function () { if (!confirm('¿Crear los casos de Franchise Tax ' + new Date().getFullYear() + ' para tus clientes con LLC?')) return; var r = await sb.rpc('generar_franchise_tax', { p_anio: new Date().getFullYear() }); A.toast(r.error ? 'No se pudo.' : r.data + ' casos creados.', r.error ? 'error' : ''); } })
         ])]);
 
-      var wahaCard = tarjetaWaha();
-      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [wahaCard, intCard, claveCard, autoCard])]));
+      var wahaCard = tarjetaWaha(), qbCard = tarjetaQb();
+      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [wahaCard, qbCard, intCard, claveCard, autoCard])]));
+      // Regreso de QuickBooks después de autorizar
+      var qbr = location.search.match(/qb=(\w+)/);
+      if (qbr) { A.toast({ ok: 'QuickBooks conectado. La primera sincronización corre en la próxima hora, o toca «Enviar ahora».', cancelado: 'Se canceló la conexión con QuickBooks.' }[qbr[1]] || 'No se pudo conectar QuickBooks. Revisa el Client ID, el Client Secret y la Redirect URI.', qbr[1] === 'ok' ? '' : 'error'); history.replaceState(null, '', location.pathname + '#/ajustes'); A.limpiarIntegraciones(); }
     }
   });
 })();

@@ -465,8 +465,9 @@
         sb.functions.invoke('enviar-mensaje', { body: { estado: true } }).then(function (r) { return r.data || {}; }).catch(function () { return {}; }),
         sb.rpc('claves_configuradas').then(function (r) { return r.data || {}; }, function () { return {}; }),
         sb.rpc('calendario_estado').then(function (r) { return r.data || {}; }, function () { return {}; }),
-        sb.rpc('llamadas_estado').then(function (r) { return r.data || {}; }, function () { return {}; })
-      ]).then(function (r) { r[0].ia = !!r[1].GROQ_API_KEY; r[0].calendario = !!r[2].conectado; r[0].calendarioInfo = r[2]; r[0].llamadas = !!r[3].conectado; return r[0]; });
+        sb.rpc('llamadas_estado').then(function (r) { return r.data || {}; }, function () { return {}; }),
+        sb.rpc('qb_estado').then(function (r) { return r.data || {}; }, function () { return {}; })
+      ]).then(function (r) { r[0].ia = !!r[1].GROQ_API_KEY; r[0].calendario = !!r[2].conectado; r[0].calendarioInfo = r[2]; r[0].llamadas = !!r[3].conectado; r[0].quickbooks = !!r[4].conectado; return r[0]; });
       return integCache;
     },
     limpiarIntegraciones: function () { integCache = null; },
