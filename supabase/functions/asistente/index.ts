@@ -1,7 +1,8 @@
 // Asistente de AVA.
 // - Cron (cabecera x-cron-secret): { tipo: 'diario' | 'semanal' | 'mensual' } arma el resumen del negocio y lo envía
 //   por WhatsApp (WAHA) al chat del propio número de la oficina. Nunca escribe a clientes.
-// - Panel (permiso «cobros»): { pregunta, historial? } responde preguntas con los datos del CRM;
+// - Panel (todo el equipo activo): { pregunta, historial? } responde sobre el negocio (pendientes, casos, citas, servicios…);
+//   ventas y cobros solo a quien tiene permiso de Cobros, y los pendientes de otros solo a quien tiene permiso de Tareas.
 //   { resumen: 'diario' | 'semanal' | 'mensual' } devuelve el texto del resumen.
 // Privacidad: a la IA solo le llegan cifras y nombres cortos (nombre + inicial). Nunca teléfonos, correos, direcciones ni SSN.
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
@@ -118,14 +119,18 @@ async function enviarAMi(db: SupabaseClient, texto: string) {
 }
 
 /* ---------- Preguntas con IA ---------- */
-const SISTEMA = `Eres el asistente interno de AVA Multiservices (oficina hispana en Dallas, dueña: Ana Vargas).
-Respondes preguntas del equipo sobre el negocio usando SOLO los datos JSON que te doy (ventas, cobros, facturas, citas, tareas, casos, prospectos).
+const SISTEMA = `Eres el asistente interno de AVA Multiservices (oficina hispana en Dallas, Texas; dueña: Ana Vargas).
+Ayudas al equipo (Ana, Adriana, Andrea y Paul) con TODO lo del negocio: pendientes y tareas de cada persona, casos y en qué etapa van,
+citas, clientes, prospectos, servicios, horario, y si te los doy, ventas y cobros. Usas SOLO los datos JSON que te doy.
 Reglas:
-- Responde en español, breve y claro, con cifras en dólares. Usa viñetas si hay listas.
-- Si el dato no está en el JSON, dilo con honestidad y sugiere en qué sección del panel buscarlo. Nunca inventes cifras ni nombres.
-- Los montos «por cobrar» salen del CRM; si una factura aparece en «facturas_por_revisar», advierte que puede estar ya pagada y hay que verificarla antes de cobrar.
-- No redactes mensajes de cobro para enviar automáticamente. Si te piden cobrar, recuerda que se debe verificar el pago primero.
-- No pidas ni muestres datos sensibles (SSN, teléfonos, correos, direcciones).`;
+- Solo hablas del negocio AVA. Si te preguntan algo que no tiene que ver con AVA (chistes, noticias, tareas personales, temas generales),
+  responde amablemente que solo ayudas con el negocio y ofrece algo útil, por ejemplo los pendientes de hoy.
+- Responde en español, breve y claro. Usa viñetas para listas y agrupa por persona cuando hables de pendientes.
+- Si el dato no está en el JSON, dilo con honestidad y di en qué sección del panel buscarlo (Tareas, Casos, Agenda, Clientes, Cobros, Mensajes). Nunca inventes cifras, nombres ni fechas.
+- Fechas en formato «lunes 1 de diciembre». «hoy» es el campo hoy del JSON.
+- Si no hay datos de ventas o cobros en el JSON, es porque esta persona no tiene ese permiso: dilo así.
+- Si una factura aparece en «facturas_por_revisar», advierte que puede estar ya pagada y hay que verificarla antes de cobrar. No redactes mensajes de cobro.
+- No pidas ni muestres datos sensibles (SSN, teléfonos de clientes, correos, direcciones).`;
 async function preguntar(pregunta: string, historial: { rol: string; texto: string }[], datos: unknown) {
   if (!K.GROQ_API_KEY) return 'La IA no está conectada (falta la clave de Groq en Ajustes).';
   const msgs = [
@@ -180,24 +185,35 @@ Deno.serve(async (req) => {
 
   // Panel
   const comoUsuario = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') || '' } }, auth: { persistSession: false } });
-  const [{ data: u }, { data: ok }] = await Promise.all([comoUsuario.auth.getUser(), comoUsuario.rpc('puede', { modulo: 'cobros' })]);
+  const [{ data: u }, { data: cobros }, { data: tareas }] = await Promise.all([comoUsuario.auth.getUser(), comoUsuario.rpc('puede', { modulo: 'cobros' }),
+    comoUsuario.rpc('puede', { modulo: 'tareas' })]);
   if (!u?.user) return json(req, 401, { error: 'Inicia sesión' });
-  if (!ok) return json(req, 403, { error: 'El asistente necesita el permiso de Cobros.' });
+  const { data: yo } = await db.from('admins').select('nombre,activo').eq('user_id', u.user.id).maybeSingle();
+  if (!yo?.activo) return json(req, 403, { error: 'Sin permiso' });
   try {
     if (body.resumen) {
+      if (!cobros) return json(req, 403, { error: 'Los resúmenes de ventas necesitan el permiso de Cobros.' });
       const tipo = ['diario', 'semanal', 'mensual'].includes(body.resumen) ? body.resumen : 'diario';
       const { r, d } = await datosPara(db, tipo);
       return json(req, 200, { texto: textoResumen(tipo, d, r) });
     }
     const pregunta = String(body.pregunta || '').trim();
     if (!pregunta) return json(req, 400, { error: 'Escribe una pregunta' });
-    const [mes, mesPasado, hoy] = await Promise.all([
-      (async () => { const h = hoyLocal(); const { data } = await db.rpc('resumen_asistente', { p_desde: iso(new Date(Date.UTC(h.getUTCFullYear(), h.getUTCMonth(), 1, 12))), p_hasta: iso(h) }); return data; })(),
-      datosPara(db, 'mensual').then((x) => x.d),
-      (async () => { const h = iso(hoyLocal()); const { data } = await db.rpc('resumen_negocio', { p_desde: h, p_hasta: h }); return data; })()
-    ]);
+    const { data: negocio } = await db.rpc('contexto_negocio');
+    const ctx: Record<string, any> = { quien_pregunta: yo.nombre, ...(negocio || {}) };
+    // Sin permiso de Tareas, cada quien ve solo sus propios pendientes
+    if (!tareas && Array.isArray(ctx.equipo)) ctx.equipo = ctx.equipo.filter((m: any) => m.nombre === yo.nombre);
+    if (cobros) {
+      const [mes, mesPasado] = await Promise.all([
+        (async () => { const h = hoyLocal(); const { data } = await db.rpc('resumen_asistente', { p_desde: iso(new Date(Date.UTC(h.getUTCFullYear(), h.getUTCMonth(), 1, 12))), p_hasta: iso(h) }); return data; })(),
+        datosPara(db, 'mensual').then((x) => x.d)
+      ]);
+      ctx.cobros_este_mes = { ventas: mes?.ventas, ventas_por_servicio: mes?.ventas_por_servicio, por_cobrar: mes?.por_cobrar, facturas_vencidas: mes?.facturas_vencidas,
+        facturas_por_revisar: mes?.facturas_por_revisar, cobros_proximos_7_dias: mes?.cobros_proximos_7_dias, mejores_pagos: mes?.mejores_pagos };
+      ctx.cobros_mes_pasado = { ventas: mesPasado?.ventas, ventas_por_servicio: mesPasado?.ventas_por_servicio, periodo: mesPasado?.periodo };
+    }
     const historial = Array.isArray(body.historial) ? body.historial : [];
-    const respuesta = await preguntar(pregunta, historial, { este_mes: mes, mes_pasado: { ventas: mesPasado?.ventas, ventas_por_servicio: mesPasado?.ventas_por_servicio, periodo: mesPasado?.periodo }, hoy });
+    const respuesta = await preguntar(pregunta, historial, ctx);
     return json(req, 200, { respuesta });
   } catch (e) {
     return json(req, 500, { error: 'No se pudo leer el CRM: ' + (e as Error).message });
