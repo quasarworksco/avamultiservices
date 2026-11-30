@@ -216,7 +216,7 @@
     personas.forEach(function (m) {
       var suyas = L.filter(function (t) { return (t.asignada_a || null) === m.user_id; });
       var venc = suyas.filter(function (t) { return t.fecha && t.fecha < hoy; }).length, deHoy = suyas.filter(function (t) { return t.fecha === hoy; }).length;
-      var cuerpo = el('div', { class: 'tb-cuerpo' }, suyas.length ? suyas.map(function (t) { return tarjeta(t, { fecha: true }); }) : [el('div', { class: 'tb-vacio', text: 'Sin pendientes 🎉' })]);
+      var cuerpo = el('div', { class: 'tb-cuerpo' }, suyas.length ? suyas.map(function (t) { return tarjeta(t, { fecha: true }); }) : [el('div', { class: 'tb-vacio', text: 'Sin pendientes' })]);
       var col = el('section', { class: 'tb-col', 'aria-label': m.nombre }, [
         el('header', { class: 'tb-h' }, [
           el('span', { class: 'tb-av', style: 'background:' + (ui.color[m.user_id] || '#9a948a'), text: m.user_id ? iniciales(m.nombre) : '?' }),

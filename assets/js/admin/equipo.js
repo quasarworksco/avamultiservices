@@ -91,8 +91,36 @@
       ]),
       esAdmin ? el('div', { class: 'muted', style: 'margin-top:12px', text: 'Acceso total: ve y gestiona todo el panel, el equipo y la actividad.' }) : extras(m),
       esAdmin ? null : perms,
-      claves(m, yo)
+      claves(m, yo),
+      esAdmin || yo ? null : el('div', { class: 'member-borrar' }, [el('button', { class: 'link-btn danger', type: 'button', text: 'Eliminar del equipo', onclick: function () { eliminar(m); } })])
     ]);
+  }
+
+  /* Eliminar a alguien del equipo: lo que tenía a cargo (pendientes, casos, chats, oportunidades) pasa a otra persona.
+     Su historial (pagos que registró, documentos, notas) se queda en el CRM. */
+  async function eliminar(m) {
+    var nombre = m.nombre || m.email;
+    var equipo = (await A.equipo()).filter(function (x) { return x.user_id !== m.user_id; });
+    var r = await sb.from('tareas').select('id', { count: 'exact', head: true }).eq('asignada_a', m.user_id).eq('hecha', false);
+    var c = await sb.from('casos').select('id', { count: 'exact', head: true }).eq('responsable', m.user_id).eq('estado', 'activo');
+    var resumen = [r.count ? r.count + ' pendiente' + (r.count === 1 ? '' : 's') : '', c.count ? c.count + ' caso' + (c.count === 1 ? '' : 's') + ' activo' + (c.count === 1 ? '' : 's') : ''].filter(Boolean).join(' y ');
+    A.modal({
+      titulo: 'Eliminar a ' + nombre, ok: 'Eliminar del equipo',
+      campos: [{ k: 'pasar_a', label: 'Pasar lo que tenía a cargo a', type: 'select', full: true, value: A.yo().user_id,
+        options: equipo.map(function (x) { return [x.user_id, x.nombre]; }).concat([['', 'Nadie (queda sin asignar)']]) }],
+      extra: el('div', { class: 'muted', style: 'font-size:13px;line-height:1.5;margin-top:4px' }, [
+        el('p', { text: (resumen ? nombre.split(' ')[0] + ' tiene ' + resumen + '. ' : '') + 'Sus pendientes, casos activos, chats y oportunidades pasan a la persona que elijas.' }),
+        el('p', { style: 'margin-top:8px', text: 'Su cuenta se borra y ya no podrá entrar. Lo que registró (pagos, documentos, notas) se queda en el CRM. Esto no se puede deshacer; si solo quieres quitarle el acceso por un tiempo, usa «Acceso desactivado».' })
+      ]),
+      guardar: async function (d, aviso) {
+        if (!confirm('¿Eliminar definitivamente a ' + nombre + ' del equipo?')) return false;
+        var res = await sb.functions.invoke('invitar', { body: { accion: 'eliminar', user_id: m.user_id, pasar_a: d.pasar_a || null } });
+        if (res.error) { var e = {}; try { e = await res.error.context.json(); } catch (_) { /* */ } A.msg(aviso, e.error || 'No se pudo eliminar.'); return false; }
+        A.limpiarEquipo();
+        A.toast(nombre + ' ya no es parte del equipo.' + (res.data && res.data.tareas ? ' ' + res.data.tareas + ' pendientes reasignados.' : ''));
+        cargar();
+      }
+    });
   }
 
   /* Contraseña: nadie puede verla (se guarda cifrada), pero sí cambiarla o mandar un enlace para que la persona cree una nueva */
