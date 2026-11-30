@@ -2,6 +2,8 @@
 // - Webhook: WAHA llama a esta URL con ?k=<token> cuando llega o sale un mensaje; se guarda en la Bandeja como WhatsApp.
 //   Los mensajes que Ana manda desde el celular también quedan registrados.
 // - Panel (permiso «mensajes» o «equipo»): { tipo: 'estado' | 'conectar' | 'qr' | 'desconectar' } para vincular el número con el QR.
+// - { tipo: 'sincronizar' }: trae a la Bandeja los chats recientes del celular con sus últimos mensajes (sin avisos ni respuestas automáticas).
+// - { tipo: 'visto', conversacion_id }: al abrir el chat en el CRM, también queda leído en el celular.
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
@@ -110,18 +112,20 @@ async function numeroDe(chat: string, p: Record<string, any> = {}) {
   return '';
 }
 
-async function guardar(db: SupabaseClient, p: Record<string, any>) {
+// historial: mensajes viejos traídos al sincronizar; no cuentan como no leídos ni disparan la IA o la respuesta automática
+type Opciones = { historial?: boolean; nombreChat?: string | null };
+async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones = {}): Promise<boolean> {
   const fromMe = !!p.fromMe;
   const chat = String(fromMe ? p.to : p.from || '');
-  if (!chat || /@(g\.us|broadcast|newsletter)$/.test(chat) || chat === 'status@broadcast') return; // grupos y estados no van al CRM
+  if (!chat || /@(g\.us|broadcast|newsletter)$/.test(chat) || chat === 'status@broadcast') return false; // grupos y estados no van al CRM
   const contacto = await numeroDe(chat, p);
-  if (!contacto) return;
+  if (!contacto) return false;
   // Si antes llegó con el código interno, esa conversación pasa al número real
   if (chat.endsWith('@lid') && !contacto.includes('@')) await unirLid(db, chat, contacto);
-  const externo = String(p.id || '');
-  if (!externo) return;
+  const externo = String(p.id?._serialized || p.id || '');
+  if (!externo) return false;
   const { data: ya } = await db.from('mensajes_chat').select('id').eq('externo_id', externo).maybeSingle();
-  if (ya) return;
+  if (ya) return false;
   const fecha = new Date(p.timestamp ? Number(p.timestamp) * 1000 : Date.now());
   const archivos: Archivo[] = [];
   if (p.hasMedia && p.media?.url) {
@@ -130,29 +134,32 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
   }
   const texto = String(p.body || '').trim() || (p.hasMedia ? etiqueta(p.media?.mimetype || '') : '[Mensaje]');
   // Los resúmenes del asistente van al chat propio: no son conversaciones de clientes
-  if (fromMe && texto.startsWith('🤖 *Asistente AVA*')) return;
+  if (fromMe && texto.startsWith('🤖 *Asistente AVA*')) return false;
 
   // Conversación: se reutiliza la que ya existe con o sin el 1 de EE. UU.
   const posibles = contacto.includes('@') ? [contacto] : [contacto, ultimos10(contacto), '1' + ultimos10(contacto)];
-  const { data: prevs } = await db.from('conversaciones').select('id,contacto,no_leidos,cliente_id,nombre').eq('canal', 'whatsapp').in('contacto', posibles).limit(1);
+  const { data: prevs } = await db.from('conversaciones').select('id,contacto,no_leidos,cliente_id,nombre,ultimo_at,ultimo_entrante_at').eq('canal', 'whatsapp').in('contacto', posibles).limit(1);
   const prev = prevs?.[0];
   let clienteId = prev?.cliente_id || null, nombreCliente: string | null = null;
   if (!clienteId && !contacto.includes('@')) {
     const c = await clientePorTelefono(db, contacto);
     if (c) { clienteId = c.id; nombreCliente = [c.nombre, c.apellidos].filter(Boolean).join(' '); }
   }
-  const nombre = fromMe ? null : (p._data?.pushName || p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null);
+  const nombre = (fromMe ? null : (p._data?.pushName || p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null)) || op.nombreChat || null;
+  // Un mensaje viejo del historial no reemplaza al último de la conversación
+  const masNuevo = !prev?.ultimo_at || fecha.getTime() >= new Date(prev.ultimo_at).getTime();
   const fila: Record<string, unknown> = {
     canal: 'whatsapp', contacto: prev?.contacto || (contacto.includes('@') ? contacto : (contacto.length === 10 ? '1' + contacto : contacto)),
-    nombre: (prev?.nombre || nombreCliente || nombre || null)?.slice(0, 120) || null, cliente_id: clienteId,
-    ultimo_texto: texto.slice(0, 200), ultimo_at: fecha.toISOString(), estado: 'abierta'
+    nombre: (prev?.nombre || nombreCliente || nombre || null)?.slice(0, 120) || null, cliente_id: clienteId, estado: 'abierta'
   };
-  if (!fromMe) { fila.ultimo_entrante_at = fecha.toISOString(); fila.no_leidos = (prev?.no_leidos || 0) + 1; }
+  if (!op.historial || masNuevo) { fila.ultimo_texto = texto.slice(0, 200); fila.ultimo_at = fecha.toISOString(); }
+  if (!fromMe && (!op.historial || !prev?.ultimo_entrante_at || fecha.getTime() > new Date(prev.ultimo_entrante_at).getTime())) fila.ultimo_entrante_at = fecha.toISOString();
+  if (!fromMe && !op.historial) fila.no_leidos = (prev?.no_leidos || 0) + 1;
   // Lo que el CRM mismo envió también vuelve por aquí: si ya está guardado (mismo texto hace un momento), no se repite
   if (fromMe && prev) {
     const { data: eco } = await db.from('mensajes_chat').select('id,externo_id').eq('conversacion_id', prev.id).eq('direccion', 'saliente').eq('texto', texto.slice(0, 4000))
       .gte('created_at', new Date(Date.now() - 5 * 60e3).toISOString()).limit(1);
-    if (eco?.length) { if (!eco[0].externo_id) await db.from('mensajes_chat').update({ externo_id: externo }).eq('id', eco[0].id); return; }
+    if (eco?.length) { if (!eco[0].externo_id) await db.from('mensajes_chat').update({ externo_id: externo }).eq('id', eco[0].id); return false; }
   }
   const { data: conv, error } = await db.from('conversaciones').upsert(fila, { onConflict: 'canal,contacto' }).select('id,auto_fuera_at,cliente_id').single();
   if (error || !conv) throw new Error('conversación: ' + (error?.message || ''));
@@ -164,14 +171,57 @@ async function guardar(db: SupabaseClient, p: Record<string, any>) {
   }
   const ins = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: fromMe ? 'saliente' : 'entrante', texto: texto.slice(0, 4000),
     estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos });
-  if (ins.error) { if (ins.error.code === '23505') return; throw new Error('mensaje: ' + ins.error.message); }
-  if (!fromMe) {
+  if (ins.error) { if (ins.error.code === '23505') return false; throw new Error('mensaje: ' + ins.error.message); }
+  if (!fromMe && !op.historial) {
     // La respuesta automática se envía en segundo plano para no demorar el webhook
     const auto = respuestaFueraDeHorario(db, conv, contacto).catch(() => null);
     // @ts-ignore EdgeRuntime existe en Supabase
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(auto); else await auto;
     await pedirAnalisis(db, conv.id);
   }
+  return true;
+}
+
+/* ---------- Sincronizar con el celular ---------- */
+const idDe = (x: unknown) => String((x as { _serialized?: string })?._serialized || x || '');
+async function actualizarFoto(db: SupabaseClient, chat: string, foto: string | null) {
+  if (!foto || !/^https:\/\//.test(foto)) return;
+  const contacto = await numeroDe(chat);
+  if (!contacto) return;
+  const posibles = contacto.includes('@') ? [contacto] : [contacto, ultimos10(contacto), '1' + ultimos10(contacto)];
+  await db.from('conversaciones').update({ foto: foto.slice(0, 1500), foto_at: new Date().toISOString() }).eq('canal', 'whatsapp').in('contacto', posibles);
+}
+// Trae los chats recientes del celular (sin grupos) con sus últimos mensajes. Lo que ya está en el CRM no se repite.
+async function sincronizar(db: SupabaseClient) {
+  const t0 = Date.now(), S = K.WAHA_SESSION;
+  let chats: Record<string, any>[] = [];
+  try { chats = await wahaJson(`/api/${S}/chats/overview?limit=60`); } catch (_) {
+    chats = await wahaJson(`/api/${S}/chats?limit=60&sortBy=conversationTimestamp&sortOrder=desc`);
+  }
+  let revisados = 0, nuevos = 0;
+  for (const ch of chats || []) {
+    if (Date.now() - t0 > 100000) break; // se deja margen antes del límite de la función
+    const chat = idDe(ch.id);
+    if (!chat || /@(g\.us|broadcast|newsletter)$/.test(chat)) continue;
+    revisados++;
+    let ms: Record<string, any>[] = [];
+    try { ms = await wahaJson(`/api/${S}/chats/${encodeURIComponent(chat)}/messages?limit=30&downloadMedia=false`); } catch (_) { continue; }
+    ms.sort((a, b) => Number(a.timestamp || 0) - Number(b.timestamp || 0));
+    for (const m of ms) {
+      try { if (await guardar(db, m, { historial: true, nombreChat: ch.name || null })) nuevos++; } catch (_) { /* sigue */ }
+    }
+    await actualizarFoto(db, chat, ch.picture || null).catch(() => null);
+  }
+  await log(db, 'sincronizar', true, `Sincronización con el celular: ${revisados} chats revisados, ${nuevos} mensajes nuevos.`);
+  return { revisados, nuevos, completo: Date.now() - t0 <= 100000 };
+}
+// Marca el chat como leído en el celular (las palomitas azules del cliente)
+async function marcarVisto(db: SupabaseClient, convId: string) {
+  const { data: c } = await db.from('conversaciones').select('canal,contacto').eq('id', convId).maybeSingle();
+  if (!c || c.canal !== 'whatsapp') return false;
+  const chatId = c.contacto.includes('@') ? c.contacto : (c.contacto.length === 10 ? '1' + c.contacto : c.contacto) + '@c.us';
+  const r = await waha('/api/sendSeen', 'POST', { session: K.WAHA_SESSION, chatId });
+  return r.ok;
 }
 
 // Une la conversación guardada con el código interno (LID) a la del número real
@@ -348,6 +398,8 @@ Deno.serve(async (req) => {
   try { b = await req.json(); } catch (_) { /* */ }
   try {
     if (b.tipo === 'reparar') return json(req, 200, { reparados: await repararLids(db) });
+    if (b.tipo === 'sincronizar') return json(req, 200, await sincronizar(db));
+    if (b.tipo === 'visto') return json(req, 200, { ok: await marcarVisto(db, String(b.conversacion_id || '')) });
     if (b.tipo === 'conectar') { await configurar(); return json(req, 200, { configurado: true, ...(await estado()) }); }
     if (b.tipo === 'qr') { const e = await estado(); return json(req, 200, { configurado: true, ...e, qr: e.estado === 'SCAN_QR_CODE' ? await qr() : null }); }
     if (b.tipo === 'desconectar') {
