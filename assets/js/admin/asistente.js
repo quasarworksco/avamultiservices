@@ -6,18 +6,18 @@
   var A = window.AVA, el = A.el, sb = A.sb;
   var historial = [], panel = null, lista = null, caja = null, ocupado = false;
   function rapidas() {
-    var L = [['✅ Pendientes de hoy', null, '¿Qué pendientes hay para hoy y cuáles están vencidos? Agrúpalos por persona.'],
-      ['👥 Pendientes del equipo', null, '¿Cuántos pendientes tiene cada persona del equipo y qué es lo más urgente?'],
-      ['📅 Citas de la semana', null, '¿Qué citas hay en los próximos 7 días?'],
-      ['📂 Casos detenidos', null, '¿Qué casos llevan más de 7 días sin movimiento y quién los lleva?']];
-    if (A.puede('cobros')) L.unshift(['☀️ Resumen de hoy', { resumen: 'diario' }], ['📊 Semana', { resumen: 'semanal' }], ['🗓️ Mes pasado', { resumen: 'mensual' }]);
-    if (A.puede('cobros')) L.push(['💵 Ventas del mes', null, '¿Cuánto vendimos este mes y cómo vamos contra el mes pasado?']);
+    var L = [['i-check', 'Pendientes de hoy', null, '¿Qué pendientes hay para hoy y cuáles están vencidos? Agrúpalos por persona.'],
+      ['i-users', 'Pendientes del equipo', null, '¿Cuántos pendientes tiene cada persona del equipo y qué es lo más urgente?'],
+      ['i-calendar', 'Citas de la semana', null, '¿Qué citas hay en los próximos 7 días?'],
+      ['i-kanban', 'Casos detenidos', null, '¿Qué casos llevan más de 7 días sin movimiento y quién los lleva?']];
+    if (A.puede('cobros')) L.unshift(['i-sun', 'Resumen de hoy', { resumen: 'diario' }], ['i-trending', 'Semana', { resumen: 'semanal' }], ['i-calendar', 'Mes pasado', { resumen: 'mensual' }]);
+    if (A.puede('cobros')) L.push(['i-dollar', 'Ventas del mes', null, '¿Cuánto vendimos este mes y cómo vamos contra el mes pasado?']);
     return L;
   }
 
   // Texto de WhatsApp (*negrita*, _cursiva_) a HTML seguro
   function formato(t) {
-    var x = String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var x = String(t || '').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200D}]/gu, '').replace(/^[ \t]+/gm, '').replace(/[ \t]{2,}/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     x = x.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>').replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/(^|\s)_([^_\n]+)_/g, '$1<i>$2</i>');
     return x.replace(/\n/g, '<br>');
   }
@@ -61,13 +61,13 @@
     lista = el('div', { class: 'as-lista', 'aria-live': 'polite' });
     panel = el('section', { class: 'as-panel', role: 'dialog', 'aria-label': 'Asistente AVA' }, [
       el('header', { class: 'as-head' }, [
-        el('span', { class: 'as-avatar', text: '✨' }),
+        el('span', { class: 'as-avatar' }, [A.icon('i-sparkles', 'icon-sm')]),
         el('div', null, [el('b', { text: 'Asistente AVA' }), el('small', { text: 'Todo lo del negocio AVA' })]),
         el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Cerrar', onclick: cerrar, html: '<svg class="icon icon-sm"><use href="#i-x"/></svg>' })
       ]),
       lista,
       el('div', { class: 'as-rapidas' }, rapidas().map(function (q) {
-        return el('button', { type: 'button', class: 'as-chip', text: q[0], onclick: function () { preguntar(q[2] || q[0], q[1]); } });
+        return el('button', { type: 'button', class: 'as-chip', onclick: function () { preguntar(q[3] || q[1], q[2]); } }, [A.icon(q[0], 'icon-sm'), el('span', { text: q[1] })]);
       })),
       el('div', { class: 'as-pie' }, [caja, enviar])
     ]);
@@ -81,7 +81,7 @@
   function esc(e) { if (e.key === 'Escape') cerrar(); }
 
   // El botón aparece cuando se sabe quién entró y si tiene permiso de Cobros
-  var boton = el('button', { class: 'as-fab', type: 'button', hidden: true, 'aria-label': 'Abrir el asistente', title: 'Asistente AVA', onclick: abrir }, [el('span', { text: '✨' }), el('b', { text: 'Asistente' })]);
+  var boton = el('button', { class: 'as-fab', type: 'button', hidden: true, 'aria-label': 'Abrir el asistente', title: 'Asistente AVA', onclick: abrir }, [A.icon('i-sparkles', 'icon-sm'), el('b', { text: 'Asistente' })]);
   document.body.appendChild(boton);
   var intentos = 0, t = setInterval(function () {
     intentos++;
