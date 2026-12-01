@@ -13,6 +13,43 @@
   var st = { tab: 'chats', conv: null, canal: 'todos', etapa: 'todas' };
   var ui = {};
 
+  /* ---------- Ventana aparte: solo los chats, sin el menú del panel ---------- */
+  var VENTANA = /[?&]ventana=chats\b/.test(location.search);
+  var LATIDO = 'ava-ventana-chats';
+  // Mientras la ventana de chats está abierta, el sonido y los avisos salen solo ahí (no dos veces)
+  function ventanaAbierta() { try { return Date.now() - Number(localStorage.getItem(LATIDO) || 0) < 75000; } catch (_) { return false; } }
+  function abrirVentana() {
+    var w = window.open(location.pathname + '?ventana=chats#/bandeja/chats' + (st.conv ? '/' + st.conv : ''), 'ava-chats', 'popup,width=1120,height=780');
+    if (!w) { A.toast('El navegador bloqueó la ventana. Permite ventanas emergentes para este sitio.', 'error'); return; }
+    w.focus();
+  }
+  // Lleva una sección (o el chat abierto) a la ventana completa del panel
+  function aPanel(hash) {
+    try { if (window.opener && !window.opener.closed && window.opener.location.pathname === location.pathname) { window.opener.location.hash = hash; window.opener.focus(); return true; } } catch (_) { /* */ }
+    var w = window.open(location.pathname + hash, 'ava-panel');
+    if (w) w.focus();
+    return !!w;
+  }
+  if (VENTANA) {
+    document.documentElement.classList.add('modo-ventana');
+    var latir = function () { try { localStorage.setItem(LATIDO, String(Date.now())); } catch (_) { /* */ } };
+    latir(); setInterval(latir, 4000);
+    window.addEventListener('pagehide', function () { try { localStorage.removeItem(LATIDO); } catch (_) { /* */ } });
+    // Los enlaces a otras secciones (ficha del cliente, casos…) se abren en el panel completo
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest && e.target.closest('a[href^="#/"]');
+      if (!a || /^#\/bandeja/.test(a.getAttribute('href'))) return;
+      e.preventDefault(); aPanel(a.getAttribute('href'));
+    }, true);
+    window.addEventListener('hashchange', function () {
+      if (/^#\/bandeja/.test(location.hash)) return;
+      var h = location.hash; aPanel(h); A.ir('bandeja/chats' + (st.conv ? '/' + st.conv : ''));
+    });
+  }
+  function pantallaCompleta() {
+    if (aPanel('#/bandeja/chats' + (st.conv ? '/' + st.conv : ''))) window.close();
+  }
+
   A.wa = function (tel, texto) {
     var d = A.soloDigitos(tel);
     if (d.length === 10) d = '1' + d;
@@ -72,9 +109,10 @@
       visto[c.id] = c.ultimo_entrante_at;
       if (Date.now() - new Date(c.ultimo_entrante_at).getTime() > 5 * 60000) return;
       var canal = (CANAL[c.canal] || CANAL.sms).n;
+      if (!VENTANA && ventanaAbierta()) { A.contarBandeja(); return; }
       sonar();
       A.contarBandeja();
-      if (location.hash.indexOf('#/bandeja') !== 0) A.toast('Nuevo mensaje de ' + (c.nombre || 'un contacto') + ' por ' + canal, 'ok');
+      if (location.hash.indexOf('#/bandeja') !== 0 && !VENTANA) A.toast('Nuevo mensaje de ' + (c.nombre || 'un contacto') + ' por ' + canal, 'ok');
       if (document.hidden && window.Notification && Notification.permission === 'granted' && sonidoActivo()) {
         try { new Notification('Nuevo mensaje · ' + canal, { body: (c.nombre ? c.nombre + ': ' : '') + (c.ultimo_texto || ''), tag: c.id, icon: '/assets/img/favicon.svg' }); } catch (_) { /* */ }
       }
@@ -104,6 +142,7 @@
     permiso: 'mensajes',
     render: function (cont, params) {
       if (params[0]) st.tab = params[0];
+      if (VENTANA) { st.tab = 'chats'; document.title = 'Chats · AVA'; }
       if (params[0] === 'chats' && params[1]) { st.conv = params[1]; st.canal = 'todos'; st.etapa = 'todas'; }
       ui.body = el('div');
       // Cabecera compacta: título, pestañas y acciones en una sola franja (deja el alto para el chat)
@@ -206,7 +245,10 @@
     selEtapa.addEventListener('change', function () { st.etapa = selEtapa.value; pintarFiltros(); pintarLista(); });
     // Sincronizar con el celular (WhatsApp vinculado con WAHA)
     var sinc = integ.waha ? el('button', { type: 'button', class: 'wa-ib', title: 'Sincronizar con el celular: trae los chats recientes', 'aria-label': 'Sincronizar con el celular', onclick: function () { sincronizar(true); } }, [A.icon('i-refresh', 'icon-sm')]) : null;
-    lista.appendChild(el('div', { class: 'wa-lh' }, [el('b', { text: 'Chats' }), el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true),
+    var ventanaBtn = VENTANA
+      ? el('button', { type: 'button', class: 'wa-ib', title: 'Abrir en la pantalla completa del panel', 'aria-label': 'Pantalla completa', onclick: pantallaCompleta }, [A.icon('i-layout', 'icon-sm')])
+      : el('button', { type: 'button', class: 'wa-ib solo-pc', title: 'Abrir los chats en una ventana aparte', 'aria-label': 'Abrir en ventana aparte', onclick: abrirVentana }, [A.icon('i-external', 'icon-sm')]);
+    lista.appendChild(el('div', { class: 'wa-lh' }, [el('b', { text: 'Chats' }), el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true), ventanaBtn,
       el('button', { type: 'button', class: 'wa-ib', title: 'Nueva conversación', 'aria-label': 'Nueva conversación', onclick: nuevaConv }, [A.icon('i-plus', 'icon-sm')])])]));
     var estadoSinc = el('div', { class: 'wa-sinc', hidden: true });
     lista.appendChild(estadoSinc);
@@ -218,6 +260,7 @@
     // La bandeja ocupa justo el alto que queda en pantalla
     function ajustar() {
       if (!document.body.contains(wrap)) { window.removeEventListener('resize', ajustar); return; }
+      if (VENTANA) { wrap.style.height = window.innerHeight + 'px'; return; }
       var movil = window.innerWidth <= 960;
       wrap.style.height = Math.max(movil ? 420 : 520, window.innerHeight - wrap.getBoundingClientRect().top - window.scrollY - (movil ? 92 : 18)) + 'px';
     }
