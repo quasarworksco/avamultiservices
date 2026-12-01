@@ -2,7 +2,8 @@
 // - Desde el panel (usuario con permiso «mensajes»): { conversacion_id, texto, adjunto? } o { cola_id }.
 //   adjunto = { path, nombre, tipo } de un archivo ya subido al bucket «chat» en la carpeta de la conversación.
 // - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo recibos y
-//   recordatorios de cita, en horario de oficina, pocos por vez y uno por cliente al día. Los cobros nunca salen solos.
+//   recordatorios de cita (y los de los pipelines si se encienden), en horario de oficina, pocos por vez y uno por cliente al día
+//   (los de los pipelines, uno cada 10 horas). Los cobros nunca salen solos.
 // - { estado: true }: dice qué integraciones están conectadas (sin mostrar claves).
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -178,6 +179,18 @@ async function cobroInvalido(db: SupabaseClient, m: Record<string, any>): Promis
   return null;
 }
 
+// Clave «op:<id>:<etapa>:<ronda>:h<horas>»: la tarjeta tiene que seguir en esa etapa y ronda
+async function pipelineInvalido(db: SupabaseClient, m: Record<string, any>): Promise<string | null> {
+  const k = String(m.clave_unica || '').split(':');
+  if (k[0] !== 'op' || !UUID.test(k[1] || '')) return null;
+  const { data: o } = await db.from('oportunidades').select('etapa,ciclo,estado').eq('id', k[1]).maybeSingle();
+  if (!o) return 'La tarjeta ya no existe';
+  if (k[2] && o.etapa !== k[2]) return 'La tarjeta cambió de etapa';
+  if (k[3] && /^\d+$/.test(k[3]) && String(o.ciclo) !== k[3]) return 'La tarjeta cambió de ronda';
+  if (o.estado === 'perdida') return 'La tarjeta está excluida';
+  return null;
+}
+
 async function enviarCola(db: SupabaseClient, colaId: string, autor: string | null): Promise<Envio> {
   const { data: m } = await db.from('cola_mensajes').select('*').eq('id', colaId).eq('estado', 'pendiente').maybeSingle();
   if (!m) return { ok: false, error: 'Mensaje no encontrado o ya enviado' };
@@ -186,6 +199,14 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
   if (tel.length < 10) {
     await db.from('cola_mensajes').update({ estado: 'error', error: 'Teléfono inválido', intentos: m.intentos + 1 }).eq('id', m.id);
     return { ok: false, error: 'Teléfono inválido' };
+  }
+  // Pipelines: si la tarjeta ya cambió de etapa (respondió, avanzó o se excluyó), el mensaje ya no se manda
+  if (m.tipo === 'pipeline') {
+    const motivo = await pipelineInvalido(db, m);
+    if (motivo) {
+      await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivo }).eq('id', m.id);
+      return { ok: false, codigo: 'pipeline_invalido', error: motivo };
+    }
   }
   // Cobros: se revisa la factura justo antes de enviar. Si ya está pagada o cancelada, el aviso se cancela.
   if (COBROS.includes(m.tipo)) {
@@ -242,19 +263,24 @@ Deno.serve(async (req) => {
     // Lo que se quedó más de 24 h sin enviar ya no se manda (evita avisos viejos o atrasados)
     const limite = new Date(Date.now() - 24 * 3600e3).toISOString();
     await db.from('cola_mensajes').update({ estado: 'cancelado', error: 'Vencido: no se envió a tiempo' }).eq('estado', 'pendiente').in('tipo', tipos).lt('programado_para', limite);
-    const { data: pend } = await db.from('cola_mensajes').select('id,telefono').eq('estado', 'pendiente').in('tipo', tipos)
+    const { data: pend } = await db.from('cola_mensajes').select('id,telefono,tipo').eq('estado', 'pendiente').in('tipo', tipos)
       .gte('programado_para', limite).lte('programado_para', new Date().toISOString()).order('programado_para').limit(20);
-    // Máximo un aviso automático por cliente al día
+    // Máximo un aviso automático por cliente al día. Las secuencias de los pipelines (12, 24 y 36 h) van aparte:
+    // como máximo un mensaje cada 10 horas por persona.
     const hoy = new Date(Date.now() - 20 * 3600e3).toISOString();
-    const { data: recientes } = await db.from('cola_mensajes').select('telefono').eq('estado', 'enviado').in('tipo', tipos).gte('enviado_at', hoy);
-    const ya = new Set((recientes || []).map((r: any) => digitos(r.telefono).slice(-10)));
+    const { data: recientes } = await db.from('cola_mensajes').select('telefono,tipo,enviado_at').eq('estado', 'enviado').in('tipo', tipos).gte('enviado_at', hoy);
+    const hace10 = Date.now() - 10 * 3600e3;
+    const ya = new Set((recientes || []).filter((r: any) => r.tipo !== 'pipeline').map((r: any) => digitos(r.telefono).slice(-10)));
+    const yaPipe = new Set((recientes || []).filter((r: any) => r.tipo === 'pipeline' && new Date(r.enviado_at).getTime() > hace10).map((r: any) => digitos(r.telefono).slice(-10)));
     let enviados = 0;
     for (const p of pend || []) {
       if (enviados >= POR_RONDA) break;
       const tel = digitos(p.telefono).slice(-10);
-      if (ya.has(tel)) continue;
+      const grupo = p.tipo === 'pipeline' ? yaPipe : ya;
+      if (grupo.has(tel)) continue;
       if (enviados) await espera(20000 + Math.random() * 20000); // pausa de persona entre mensajes
-      if ((await enviarCola(db, p.id, null)).ok) { enviados++; ya.add(tel); }
+      const r = await enviarCola(db, p.id, null);
+      if (r.ok) { enviados++; grupo.add(tel); }
     }
     return json(req, 200, { enviados });
   }
