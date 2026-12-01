@@ -90,11 +90,9 @@
         var ins = await sb.from('cotizaciones').insert({ cliente_id: k.cliente_id, caso_id: k.id, oportunidad_id: op ? op.id : null, datos: datos, precio: d.precio, vence: d.vence || null }).select('*').single();
         if (ins.error) { A.msg(aviso, 'No se pudo crear la cotización.'); return false; }
         // El valor de la cotización pasa a la tarjeta del pipeline (y al caso, si no tenía precio)
-        // y los seguimientos de «Análisis y cotización» cuentan desde hoy
         if (op) {
-          var cambio = { valor: d.precio };
-          if (['lead', 'contactado', 'llamada', 'analisis'].indexOf(op.etapa) !== -1) { cambio.etapa = 'analisis'; cambio.etapa_at = new Date().toISOString(); cambio.seguimientos = []; cambio.nps_at = null; }
-          await sb.from('oportunidades').update(cambio).eq('id', op.id);
+          // La etapa la mueve la base de datos: propuesta enviada → «Seguimiento a la propuesta»
+          await sb.from('oportunidades').update({ valor: d.precio, nps_at: null }).eq('id', op.id);
         }
         if (precioCaso == null) await sb.from('casos').update({ precio: d.precio }).eq('id', k.id);
         A.toast('Cotización creada.', 'ok'); recargar();
