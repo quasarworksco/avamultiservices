@@ -1803,3 +1803,11 @@ html[data-tema="mono"] .tb-col, html[data-tema="mono"] .tw-dia { background: #f6
   .wa-info { width: 100%; }
   .wa-bajar { bottom: 70px; }
 }
+
+/* Chats en una ventana aparte: solo la lista y el chat */
+.modo-ventana .side, .modo-ventana .mtop, .modo-ventana .as-fab, .modo-ventana .as-panel, .modo-ventana .deco-capa, .modo-ventana .bj-top, .modo-ventana .bj-aviso { display: none !important; }
+.modo-ventana .app { grid-template-columns: minmax(0, 1fr); }
+.modo-ventana .main { padding: 0; }
+.modo-ventana .inbox.wa { margin: 0; border: 0; border-radius: 0; }
+.modo-ventana body { overflow: hidden; }
+@media (max-width: 960px), (pointer: coarse) { .wa-ib.solo-pc { display: none; } }
