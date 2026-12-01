@@ -13,12 +13,12 @@
     ['Llamadas desde el CRM (Twilio)', 'Marcador en el panel, llamadas entrantes, buzón de voz, grabación y resumen con IA de cada llamada.', 'llamadas', 'i-phone'],
     ['Asistente con IA (Groq)', 'Lee cada mensaje: qué servicio busca, qué tan interesado está y una respuesta sugerida que tú envías.', 'ia', 'i-sparkles'],
     ['QuickBooks Online', 'Los clientes, facturas y pagos del CRM pasan solos a la contabilidad de AVA en QuickBooks.', 'quickbooks', 'i-calculator'],
-    ['Google Calendar', 'Tus citas del CRM aparecen en tu Google Calendar con aviso 30 minutos antes. Cada persona saca su enlace en Agenda → «Google Calendar».', 'calendario', 'i-calendar'],
+    ['Google Calendar', 'Sincronización en las dos direcciones: cada cita del CRM aparece al instante en Google, y lo que muevas, canceles u ocupes en Google se refleja en la Agenda y en la página de reservas.', 'calendario', 'i-calendar'],
     ['Firma electrónica', 'Contratos firmados desde el celular con nombre, firma, fecha y dispositivo.', true, 'i-edit'],
     ['Portal del cliente', 'Tus clientes ven su avance, suben documentos y firman.', true, 'i-lock'],
     ['Citas en línea', 'Reservas en avamultiservices.com/citas con recordatorio.', true, 'i-clock']
   ];
-  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente' };
+  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente', google: 'Google Calendar' };
 
   /* ---------- WhatsApp por WAHA: estado del número y QR para vincularlo ---------- */
   var EST_WAHA = { WORKING: ['completado', 'Conectado'], SCAN_QR_CODE: ['pendiente', 'Esperando QR'], STARTING: ['pendiente', 'Iniciando…'],
@@ -155,6 +155,81 @@
     return card;
   }
 
+  /* ---------- Google Calendar en las dos direcciones ---------- */
+  var GC_REDIRECT = FN + 'google-calendar';
+  function gcApi(cuerpo) {
+    return sb.functions.invoke('google-calendar', { body: cuerpo }).then(async function (r) {
+      if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } return { error: e.error || 'No se pudo hablar con Google.' }; }
+      return r.data || {};
+    });
+  }
+  function tarjetaGoogle() {
+    var card = el('div', { class: 'card qb-card' });
+    var admin = A.yo() && A.yo().rol === 'admin';
+    async function pintar() {
+      var e = (await sb.rpc('google_estado')).data || {};
+      var claves = (await sb.rpc('claves_configuradas')).data || {};
+      var listas = !!(claves.GOOGLE_CLIENT_ID && claves.GOOGLE_CLIENT_SECRET);
+      card.innerHTML = '';
+      var pill = !e.conectado ? ['pendiente', 'Sin conectar'] : !e.activo ? ['cancelado', 'Desconectado'] : e.ultimo_error ? ['archivado', 'Con aviso'] : ['completado', 'Conectado'];
+      card.appendChild(el('div', { class: 'card-h' }, [el('h3', { class: 't' }, [A.icon('i-calendar', 'icon-sm'), ' Google Calendar']), el('span', { class: 'pill ' + pill[0], text: pill[1] })]));
+      if (!e.conectado || !e.activo) {
+        card.appendChild(el('p', { class: 'muted', text: 'Conecta el Google Calendar del negocio. Cada cita del CRM (las de la página de reservas y las que crees aquí) aparece al instante en Google con aviso 30 minutos antes. Si mueves o borras una cita en Google, el CRM se actualiza solo; y lo que tengas ocupado en Google bloquea ese horario en la página de reservas.' }));
+        if (e.conectado && !e.activo && e.ultimo_error) card.appendChild(el('div', { class: 'alert warn', style: 'margin:10px 0', text: e.ultimo_error }));
+        if (!admin) { card.appendChild(el('p', { class: 'muted', style: 'font-size:13px;margin-top:8px', text: 'Solo la administradora puede conectarlo.' })); return; }
+        if (!listas) {
+          var pasos = [
+            ['Crea el proyecto', 'Entra a console.cloud.google.com con la cuenta de Google del negocio y crea un proyecto llamado «AVA CRM».'],
+            ['Activa la API', 'Menú → APIs y servicios → Biblioteca → busca «Google Calendar API» → Habilitar.'],
+            ['Pantalla de consentimiento', 'APIs y servicios → Pantalla de consentimiento de OAuth (Google Auth Platform) → tipo «Externo», nombre «AVA CRM», tu correo. En «Público» toca «Publicar app» para que quede «En producción» (si se queda en «Prueba», Google corta la conexión cada 7 días).'],
+            ['Crea el cliente OAuth', 'Credenciales → Crear credenciales → ID de cliente de OAuth → tipo «Aplicación web». En «URI de redireccionamiento autorizados» pega la dirección de abajo.'],
+            ['Pega las dos claves', 'Copia el ID de cliente y el Secreto del cliente en «Claves de integración» (más abajo en esta página) y vuelve aquí para tocar «Conectar».']
+          ];
+          card.appendChild(el('ol', { class: 'gcal-pasos', style: 'margin-top:10px' }, pasos.map(function (x, i) {
+            return el('li', null, [el('span', { class: 'gcal-n', text: String(i + 1) }), el('div', null, [el('b', { text: x[0] }), el('div', { class: 'muted', text: x[1] })])]);
+          })));
+          card.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [el('label', { text: 'URI de redireccionamiento autorizado' }),
+            el('div', { style: 'display:flex;gap:8px;align-items:center' }, [el('code', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px', text: GC_REDIRECT }),
+              el('button', { class: 'mini-btn', type: 'button', text: 'Copiar', onclick: function () { navigator.clipboard.writeText(GC_REDIRECT).then(function () { A.toast('Copiado.'); }); } })])]));
+          card.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: 'https://console.cloud.google.com/apis/credentials', target: '_blank', rel: 'noopener', style: 'margin-top:12px' }, [A.icon('i-external', 'icon-sm'), el('span', { text: 'Abrir Google Cloud' })]));
+          return;
+        }
+        card.appendChild(el('p', { class: 'muted', style: 'font-size:13px;margin-top:8px', text: 'Al tocar «Conectar» Google te pide entrar con la cuenta del negocio. Si aparece «Google no verificó esta app», toca «Configuración avanzada» → «Ir a AVA CRM»: es tu propia app. Deja marcada la casilla del calendario.' }));
+        card.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', style: 'margin-top:10px', onclick: async function (ev) {
+          ev.currentTarget.disabled = true;
+          var d = await gcApi({ tipo: 'conectar' });
+          if (d.url) location.href = d.url; else { A.toast(d.error || 'No se pudo.', 'error'); ev.currentTarget.disabled = false; }
+        } }, [A.icon('i-calendar', 'icon-sm'), el('span', { text: e.conectado ? 'Volver a conectar Google Calendar' : 'Conectar Google Calendar' })]));
+        return;
+      }
+      var filas = [
+        ['Cuenta', e.email || '—'],
+        ['Calendario', e.calendario === 'primary' ? 'Principal' : e.calendario],
+        ['Última sincronización', e.ultimo_sync ? A.hace(e.ultimo_sync) : 'En curso…'],
+        ['Cambios desde Google', e.aviso_activo ? 'Al instante' + (e.ultimo_aviso ? ' (último ' + A.hace(e.ultimo_aviso) + ')' : '') : 'Cada 15 minutos'],
+        ['Citas por enviar', String(e.pendientes || 0)]
+      ];
+      card.appendChild(el('dl', { class: 'qb-datos' }, filas.map(function (f) { return el('div', null, [el('dt', { text: f[0] }), el('dd', { text: f[1] })]); })));
+      if (e.ultimo_error) card.appendChild(el('div', { class: 'alert warn', style: 'margin:10px 0', text: e.ultimo_error }));
+      var acciones = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:12px' });
+      acciones.appendChild(el('button', { class: 'mini-btn', type: 'button', text: 'Sincronizar ahora', onclick: async function (ev) {
+        var b = ev.currentTarget; b.disabled = true; b.textContent = 'Sincronizando…';
+        var d = await gcApi({ tipo: 'sincronizar' });
+        A.toast(d.error || d.motivo || ('Listo: ' + (d.enviadas || 0) + ' citas enviadas a Google.'), d.error ? 'error' : '');
+        pintar();
+      } }));
+      acciones.appendChild(el('a', { class: 'mini-btn', href: '#/agenda', style: 'text-decoration:none;color:inherit', text: 'Ver la Agenda' }));
+      if (admin) acciones.appendChild(el('button', { class: 'link-btn danger', type: 'button', text: 'Desconectar', onclick: async function () {
+        if (!confirm('¿Desconectar Google Calendar? Los eventos ya creados se quedan en Google, pero los cambios dejan de sincronizarse.')) return;
+        var d = await gcApi({ tipo: 'desconectar' }); A.toast(d.error || 'Google Calendar desconectado.', d.error ? 'error' : ''); A.limpiarIntegraciones(); pintar();
+      } }));
+      card.appendChild(acciones);
+    }
+    card.appendChild(el('div', { class: 'muted', text: 'Revisando Google Calendar…' }));
+    pintar();
+    return card;
+  }
+
   A.vista('ajustes', {
     permiso: 'equipo',
     render: async function (cont) {
@@ -223,7 +298,9 @@
       INTEG.forEach(function (x) {
         var on = x[2] === true || (x[2] && integ[x[2]]);
         var detalle = x[1];
-        if (x[2] === 'calendario' && on && integ.calendarioInfo && integ.calendarioInfo.ultima) detalle += ' Google lo revisó por última vez ' + A.hace(integ.calendarioInfo.ultima) + '.';
+        var gci = integ.calendarioInfo && integ.calendarioInfo.google;
+        if (x[2] === 'calendario' && on && gci && gci.conectado && gci.ultimo_sync) detalle += ' Última sincronización ' + A.hace(gci.ultimo_sync) + '.';
+        else if (x[2] === 'calendario' && on && integ.calendarioInfo && integ.calendarioInfo.ultima) detalle += ' Google revisó el enlace por última vez ' + A.hace(integ.calendarioInfo.ultima) + '.';
         intCard.appendChild(el('div', { class: 'integ' }, [el('span', { class: 'ti-ico' }, [A.icon(x[3], 'icon-sm')]), el('div', null, [el('b', { text: x[0] }), el('span', { class: 'muted', text: detalle })]),
           el('span', { class: 'pill ' + (on ? 'completado' : 'pendiente'), text: on ? 'Activo' : 'Por conectar' })]));
       });
@@ -263,7 +340,9 @@
         ['TWILIO_API_KEY_SECRET', 'API Key Secret de Twilio', 'El «Secret» que aparece una sola vez al crear la API key'],
         ['TWILIO_NUMERO', 'Número de Twilio de AVA', 'Phone Numbers → Active numbers (por ejemplo +12145550123). El CRM lo configura solo.'],
         ['QB_CLIENT_ID', 'Client ID de QuickBooks', 'developer.intuit.com → tu app → Keys and credentials → Client ID'],
-        ['QB_CLIENT_SECRET', 'Client Secret de QuickBooks', 'developer.intuit.com → tu app → Keys and credentials → Client Secret']
+        ['QB_CLIENT_SECRET', 'Client Secret de QuickBooks', 'developer.intuit.com → tu app → Keys and credentials → Client Secret'],
+        ['GOOGLE_CLIENT_ID', 'Client ID de Google (Calendar)', 'console.cloud.google.com → APIs y servicios → Credenciales → tu cliente OAuth → ID de cliente (termina en .apps.googleusercontent.com)'],
+        ['GOOGLE_CLIENT_SECRET', 'Client Secret de Google (Calendar)', 'El «Secreto del cliente» del mismo cliente OAuth (empieza con GOCSPX-)']
       ];
       var claveCard = el('div', { class: 'card' }, [el('h3', { class: 't', text: 'Claves de integración' }),
         el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Stripe y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
@@ -292,8 +371,11 @@
           el('button', { class: 'mini-btn', type: 'button', text: 'Generar Franchise Tax ' + new Date().getFullYear(), onclick: async function () { if (!confirm('¿Crear los casos de Franchise Tax ' + new Date().getFullYear() + ' para tus clientes con LLC?')) return; var r = await sb.rpc('generar_franchise_tax', { p_anio: new Date().getFullYear() }); A.toast(r.error ? 'No se pudo.' : r.data + ' casos creados.', r.error ? 'error' : ''); } })
         ])]);
 
-      var wahaCard = tarjetaWaha(), qbCard = tarjetaQb();
-      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [wahaCard, qbCard, intCard, claveCard, autoCard])]));
+      var wahaCard = tarjetaWaha(), qbCard = tarjetaQb(), gcCard = tarjetaGoogle();
+      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, docCard]), el('div', null, [wahaCard, gcCard, qbCard, intCard, claveCard, autoCard])]));
+      // Regreso de Google después de autorizar
+      var gcr = location.search.match(/gc=(\w+)/);
+      if (gcr) { A.toast({ ok: 'Google Calendar conectado. Tus citas se están pasando a Google ahora mismo.', cancelado: 'Se canceló la conexión con Google.' }[gcr[1]] || 'No se pudo conectar Google Calendar. Mira el motivo en «Actividad reciente».', gcr[1] === 'ok' ? '' : 'error'); history.replaceState(null, '', location.pathname + '#/ajustes'); A.limpiarIntegraciones(); }
       // Regreso de QuickBooks después de autorizar
       var qbr = location.search.match(/qb=(\w+)/);
       if (qbr) { A.toast({ ok: 'QuickBooks conectado. La primera sincronización corre en la próxima hora, o toca «Enviar ahora».', cancelado: 'Se canceló la conexión con QuickBooks.' }[qbr[1]] || 'No se pudo conectar QuickBooks. Revisa el Client ID, el Client Secret y la Redirect URI.', qbr[1] === 'ok' ? '' : 'error'); history.replaceState(null, '', location.pathname + '#/ajustes'); A.limpiarIntegraciones(); }
