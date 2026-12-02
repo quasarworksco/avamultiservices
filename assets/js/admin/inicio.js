@@ -113,7 +113,7 @@
       var der = el('div');
       cont.appendChild(kpis);
       var izq = el('div', null, [hoyBox]);
-      cont.appendChild(el('div', { class: 'cols', style: 'grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)' }, [izq, der]));
+      cont.appendChild(el('div', { class: 'cols', style: 'grid-template-columns:minmax(0,1fr) minmax(0,1fr)' }, [izq, der]));
       if (A.puede('clientes')) izq.appendChild(embudo());
 
       var hoy = A.hoyISO(), en3 = masDias(3), mesIni = hoy.slice(0, 7) + '-01';
@@ -304,6 +304,22 @@
         });
         der.appendChild(ingCard);
       }
+      // Sin huecos: las tarjetas se reparten entre las dos columnas según su alto (la más corta recibe la siguiente)
+      var orden = Array.prototype.slice.call(izq.children).concat(Array.prototype.slice.call(der.children));
+      function balancear() {
+        if (!document.body.contains(izq)) { window.removeEventListener('resize', alCambiar); return; }
+        orden.forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+        if (window.innerWidth <= 960) { orden.forEach(function (n) { izq.appendChild(n); }); return; }
+        orden.forEach(function (n, i) {
+          if (i === 0) { izq.appendChild(n); return; }   // «Para hoy» siempre arriba a la izquierda
+          (izq.offsetHeight <= der.offsetHeight ? izq : der).appendChild(n);
+        });
+      }
+      var tRes = null;
+      function alCambiar() { clearTimeout(tRes); tRes = setTimeout(balancear, 200); }
+      window.addEventListener('resize', alCambiar);
+      balancear();
+      setTimeout(balancear, 1200);   // el embudo termina de cargar sus números después
       A.contarTareas();
     }
   });

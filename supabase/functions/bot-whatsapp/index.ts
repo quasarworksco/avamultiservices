@@ -4,7 +4,9 @@
 //   registra a la persona en Clientes y mueve su etapa (chat y Pipeline I). Si pide una persona, manda documentos,
 //   reclama o pregunta algo que no sabe, se calla en ese chat y te avisa (tarea + WhatsApp a tu número).
 // - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
-//   Espera unos segundos por si la persona manda varios mensajes seguidos y contesta una sola vez.
+//   No contesta al instante: programa su turno como lo haría una persona (la primera vez 1–3 min, después 30 s–1,5 min,
+//   fuera de horario 2–5 min) y si la persona sigue escribiendo, espera a que termine y contesta una sola vez.
+// - Cron cada minuto { tipo: 'turnos' }: contesta los chats cuyo turno ya llegó.
 // - Desde el panel (permiso «mensajes»): { tipo: 'probar', mensajes: [{ de: 'cliente'|'bot', texto }] } simula la respuesta sin enviar nada.
 // - Memoria: usa lo que se recuerda de cada persona (conversaciones.memoria, lo escribe ia-mensajes) y lo que aprendió del equipo
 //   (bot_conocimiento). Cuando pasa un chat a una persona, guarda la pregunta; lo que el equipo conteste ahí se aprende.
@@ -238,12 +240,34 @@ async function elegible(conv: Record<string, any>, cfg: Cfg) {
 }
 
 /* ---------- Enviar como lo haría una persona ---------- */
+// Las respuestas largas se mandan en dos mensajes, como escribe una persona
+function partir(t: string) {
+  if (t.length < 170) return [t];
+  const parrafos = t.split(/\n{2,}/);
+  if (parrafos.length > 1) {
+    let mejor = 1, dif = Infinity;
+    for (let i = 1; i < parrafos.length; i++) { const d = Math.abs(parrafos.slice(0, i).join('\n\n').length - t.length / 2); if (d < dif) { dif = d; mejor = i; } }
+    return [parrafos.slice(0, mejor).join('\n\n'), parrafos.slice(mejor).join('\n\n')];
+  }
+  if (t.length < 300) return [t];
+  // Corta solo entre frases de verdad (punto + espacio + mayúscula, ¿ o ¡), nunca en «a. m.»
+  const frases = t.split(/(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿¡])/).map((f, i, arr) => i < arr.length - 1 ? f + ' ' : f);
+  if (frases.length < 3) return [t];
+  let a = '', i = 0;
+  while (i < frases.length - 1 && a.length + frases[i].length < t.length / 2 + 40) a += frases[i++];
+  return a.trim() && i < frases.length ? [a.trim(), frases.slice(i).join('').trim()] : [t];
+}
 async function enviar(conv: Record<string, any>, texto: string) {
+  const partes2 = partir(texto);
+  for (let i = 0; i < partes2.length; i++) await enviarUno(conv, partes2[i], i === 0);
+}
+async function enviarUno(conv: Record<string, any>, texto: string, primero: boolean) {
   const id = chatId(conv.contacto), session = K.WAHA_SESSION;
-  await waha('/api/sendSeen', { session, chatId: id }).catch(() => null);
-  await pausa(800 + Math.random() * 1200);
+  if (primero) { await waha('/api/sendSeen', { session, chatId: id }).catch(() => null); await pausa(1500 + Math.random() * 2500); }
+  else await pausa(1200 + Math.random() * 1800);
   await waha('/api/startTyping', { session, chatId: id }).catch(() => null);
-  await pausa(Math.min(9000, 1800 + texto.length * 35));
+  // «escribiendo…» según lo largo del mensaje (unos 45 ms por letra, con un poco de variación)
+  await pausa(Math.min(16000, 2000 + texto.length * (38 + Math.random() * 14)));
   await waha('/api/stopTyping', { session, chatId: id }).catch(() => null);
   // Se guarda antes de enviar para que el eco de WhatsApp lo reconozca y no lo duplique
   const { data: fila } = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: 'saliente', texto: texto.slice(0, 4000), automatico: true, bot: true, estado: 'enviado' }).select('id').single();
@@ -283,9 +307,41 @@ async function citasDe(conv: Record<string, any>) {
     .ilike('telefono', '%' + conv.contacto.slice(-10)).order('inicio').limit(5);
   return data || [];
 }
-async function atender(convId: string, mensajeId: string) {
+/* ---------- Turnos: cuándo contesta ---------- */
+function enHorario(d = new Date()) { const p = partes(d); return p.dow !== 0 && p.h >= 9 && p.h < 19; }
+const azar = (a: number, b: number) => Math.round(a + Math.random() * (b - a));
+async function programar(convId: string, mensajeId: string) {
   const cfg = await config();
-  await pausa(Math.max(3, Math.min(30, Number(cfg.bot.espera_seg || 9))) * 1000);   // por si manda varios mensajes seguidos
+  const { data: conv } = await db.from('conversaciones').select('*').eq('id', convId).maybeSingle();
+  if (!conv || await elegible(conv, cfg.bot)) return { programado: false };
+  let seg: number;
+  if (cfg.bot.ritmo === 'rapido') seg = azar(10, 25);
+  else {
+    const { count } = await db.from('mensajes_chat').select('id', { count: 'exact', head: true }).eq('conversacion_id', convId).eq('direccion', 'saliente');
+    seg = !enHorario() ? azar(120, 300) : count ? azar(30, 90) : azar(60, 180);
+  }
+  let cuando = Date.now() + seg * 1000;
+  // Si ya tenía turno (sigue escribiendo), se respeta y solo se corre un poco para que termine
+  if (conv.bot_turno_at) cuando = Math.max(new Date(conv.bot_turno_at).getTime(), Date.now() + azar(20, 40) * 1000);
+  await db.from('conversaciones').update({ bot_turno_at: new Date(cuando).toISOString(), bot_turno_msg: mensajeId }).eq('id', convId);
+  return { programado: true, en_segundos: Math.round((cuando - Date.now()) / 1000) };
+}
+async function turnos() {
+  const limite = new Date(Date.now() + 60e3).toISOString();
+  const { data: listos } = await db.from('conversaciones').update({ bot_turno_at: null }).lte('bot_turno_at', limite).not('bot_turno_at', 'is', null)
+    .select('id,bot_turno_msg,bot_turno_at').limit(20);
+  // El cron toma lo que vence en el próximo minuto y espera al segundo exacto
+  const trabajos = (listos || []).map(async (c) => {
+    const falta = new Date(c.bot_turno_at || Date.now()).getTime() - Date.now();
+    if (falta > 0) await pausa(Math.min(falta, 60e3));
+    await atender(c.id, String(c.bot_turno_msg || ''), true).catch(async (e) => { await log('error', false, (e as Error).message); });
+  });
+  return { turnos: (listos || []).length, trabajo: Promise.all(trabajos) };
+}
+
+async function atender(convId: string, mensajeId: string, sinEspera = false) {
+  const cfg = await config();
+  if (!sinEspera) await pausa(Math.max(3, Math.min(30, Number(cfg.bot.espera_seg || 9))) * 1000);   // por si manda varios mensajes seguidos
   const { data: conv } = await db.from('conversaciones').select('*').eq('id', convId).maybeSingle();
   if (!conv) return;
   const motivo = await elegible(conv, cfg.bot);
@@ -294,7 +350,7 @@ async function atender(convId: string, mensajeId: string) {
   const { data: ult } = await db.from('mensajes_chat').select('id,direccion,adjuntos,created_at').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(1);
   if (!ult?.length || ult[0].direccion !== 'entrante' || ult[0].id !== mensajeId) return;
   // Candado: una respuesta a la vez por chat
-  const hace = new Date(Date.now() - 25e3).toISOString();
+  const hace = new Date(Date.now() - 120e3).toISOString();
   const { data: lock } = await db.from('conversaciones').update({ bot_resp_at: new Date().toISOString() }).eq('id', convId)
     .or(`bot_resp_at.is.null,bot_resp_at.lt.${hace}`).select('id');
   if (!lock?.length) return;
@@ -460,11 +516,16 @@ Deno.serve(async (req) => {
     if (!K.GROQ || !K.WAHA_URL || !K.WAHA_API_KEY) return json(req, 200, { ok: false, motivo: 'Faltan claves (Groq o WAHA)' });
     if (b.tipo === 'probar') { try { return json(req, 200, await probar(b)); } catch (e) { return json(req, 200, { error: (e as Error).message }); } }
     if (b.tipo === 'aprender') { try { return json(req, 200, await aprender()); } catch (e) { await log('error', false, 'Aprender: ' + (e as Error).message); return json(req, 200, { error: (e as Error).message }); } }
+    if (b.tipo === 'turnos') {
+      const t = await turnos();
+      // @ts-ignore EdgeRuntime existe en Supabase
+      if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(t.trabajo); else await t.trabajo;
+      return json(req, 202, { turnos: t.turnos });
+    }
     if (b.tipo !== 'mensaje') return json(req, 400, { error: 'Acción no válida' });
-    const trabajo = atender(String(b.conversacion_id || ''), String(b.mensaje_id || '')).catch(async (e) => { await log('error', false, (e as Error).message); });
-    // @ts-ignore EdgeRuntime existe en Supabase
-    if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(trabajo); else await trabajo;
-    return json(req, 202, { ok: true });
+    // Se programa su turno; el cron de cada minuto contesta cuando llegue la hora
+    try { return json(req, 200, await programar(String(b.conversacion_id || ''), String(b.mensaje_id || ''))); }
+    catch (e) { await log('error', false, 'Programar: ' + (e as Error).message); return json(req, 200, { error: (e as Error).message }); }
   }
 
   // Panel: probar el bot sin enviar nada

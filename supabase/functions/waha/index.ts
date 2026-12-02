@@ -414,6 +414,16 @@ async function configurar() {
     if (['STOPPED', 'FAILED'].includes(st.status)) await wahaJson('/api/sessions/' + s + '/start', 'POST').catch(() => null);
   }
 }
+// Diagnóstico sin claves: estado, motor, webhooks y lo último que WAHA tiene guardado
+async function diagnostico() {
+  const tok = await tokenWebhook();
+  const ses = await wahaJson('/api/sessions/' + K.WAHA_SESSION).catch((e) => ({ error: (e as Error).message }));
+  const hooks = (ses.config?.webhooks || []).map((h: any) => ({ nuestro: String(h.url || '').startsWith(FN + '?k='), token_ok: String(h.url || '').endsWith(tok), events: h.events }));
+  let chats: any[] = [];
+  try { chats = await wahaJson(`/api/${K.WAHA_SESSION}/chats/overview?limit=5`); } catch (e) { chats = [{ error: (e as Error).message }]; }
+  const ultimos = chats.slice(0, 5).map((c: any) => ({ chat: String(idDe(c.id)).replace(/\d(?=\d{4})/g, '•'), ultimo: c.lastMessage ? { fromMe: c.lastMessage.fromMe, ts: c.lastMessage.timestamp ? new Date(c.lastMessage.timestamp * 1000).toISOString() : null } : null, error: c.error }));
+  return { status: ses.status, engine: ses.engine, error: ses.error, store: ses.config?.noweb, hooks, ultimos };
+}
 async function estado() {
   const r = await waha('/api/sessions/' + K.WAHA_SESSION);
   if (r.status === 404) return { estado: 'SIN_SESION' };
@@ -469,6 +479,8 @@ Deno.serve(async (req) => {
     try { b0 = await req.json(); } catch (_) { /* */ }
     if (b0.tipo === 'reparar') return json(req, 200, { reparados: await repararLids(db) });
     if (b0.tipo === 'vigilar') return json(req, 200, await vigilar(db));
+    if (b0.tipo === 'diag') return json(req, 200, await diagnostico());
+    if (b0.tipo === 'reconfigurar') { await configurar(); return json(req, 200, await diagnostico()); }
     return json(req, 200, await estado());
   }
 

@@ -1045,7 +1045,7 @@
   /* ---------- Asistente virtual de WhatsApp ---------- */
   async function tarjetaBot(integ) {
     var r = await sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle();
-    var cfg = Object.assign({ activo: false, agendar: true, crear_clientes: true, estado_cita: 'confirmada', pausa_humano_horas: 24, max_dia: 25, avisarme: true, espera_seg: 9, instrucciones: '' }, (r.data && r.data.valor) || {});
+    var cfg = Object.assign({ activo: false, agendar: true, crear_clientes: true, estado_cita: 'confirmada', pausa_humano_horas: 24, max_dia: 25, avisarme: true, espera_seg: 9, instrucciones: '', ritmo: 'natural' }, (r.data && r.data.valor) || {});
     var duena = (A.yo() || {}).rol === 'admin';
     var listo = integ.waha;
     function sw(k) { var i = el('input', { type: 'checkbox', 'data-k': k, disabled: !duena }); i.checked = !!cfg[k]; return i; }
@@ -1067,7 +1067,7 @@
       el('div', { class: 'bot-fila' }, [
         el('label', {}, [el('span', { text: 'Las citas quedan' }), sel('estado_cita', [['confirmada', 'Confirmadas'], ['solicitada', 'Por confirmar']])]),
         el('label', {}, [el('span', { text: 'Se calla si contestas tú' }), sel('pausa_humano_horas', [['4', '4 horas'], ['12', '12 horas'], ['24', '24 horas'], ['72', '3 días'], ['168', '1 semana']])]),
-        el('label', {}, [el('span', { text: 'Espera antes de contestar' }), sel('espera_seg', [['5', '5 segundos'], ['9', '9 segundos'], ['20', '20 segundos'], ['30', '30 segundos']])]),
+        el('label', { title: 'Natural: la primera respuesta tarda 1–3 minutos y las siguientes 30 s–1,5 min (más fuera de horario), con «escribiendo…» y los textos largos en dos mensajes, como una persona.' }, [el('span', { text: 'Ritmo para contestar' }), sel('ritmo', [['natural', 'Natural (1–3 min)'], ['rapido', 'Rápido (10–25 s)']])]),
         el('label', {}, [el('span', { text: 'Máximo por chat al día' }), sel('max_dia', [['10', '10 mensajes'], ['25', '25 mensajes'], ['50', '50 mensajes']])])
       ]),
       el('label', { class: 'bot-instr' }, [el('span', { text: 'Indicaciones para el asistente (opcional)' }), instr]),
