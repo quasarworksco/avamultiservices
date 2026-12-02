@@ -159,8 +159,16 @@
       if (A.puede('contenido')) lista.push([res[7].count || 0, 'Diseños por aprobar', '#/contenido']);
       if (A.puede('mensajes')) lista.push([res[9].count || 0, 'Mensajes por enviar', '#/bandeja/cola']);
       if (A.puede('citas')) lista.push([res[10].count || 0, 'Citas hoy', '#/agenda']);
+      // Filas parejas: se reparten en 2 filas (o 1) sin huecos; la última fila se estira para llenar el ancho
+      var ICONOS = { 'Clientes activos': 'i-users', 'Casos en curso': 'i-kanban', 'Ingresos del mes': 'i-dollar', 'Por cobrar': 'i-clock', 'Solicitudes nuevas': 'i-inbox',
+        'Diseños por aprobar': 'i-sparkles', 'Mensajes por enviar': 'i-mail', 'Citas hoy': 'i-calendar', 'Puntos de crédito ganados (promedio)': 'i-trending' };
+      var tot = Math.min(lista.length, 10), filas = tot > 5 ? 2 : 1;
+      kpis.style.setProperty('--cols', String(Math.ceil(tot / filas)));
+      kpis.classList.add('stats-pareja');
       lista.slice(0, 10).forEach(function (s, i) {
-        kpis.appendChild(el('a', { class: 'stat', href: s[2], style: 'animation-delay:' + i * 60 + 'ms' }, [el('div', { class: 'k', text: s[0] }), el('div', { class: 'l', text: s[1] })]));
+        kpis.appendChild(el('a', { class: 'stat', href: s[2], style: 'animation-delay:' + i * 60 + 'ms' }, [
+          el('span', { class: 'stat-ic', 'aria-hidden': 'true' }, [A.icon(ICONOS[s[1]] || 'i-grid', 'icon-sm')]),
+          el('div', { class: 'k', text: s[0] }), el('div', { class: 'l', text: s[1] })]));
       });
 
       // Para hoy

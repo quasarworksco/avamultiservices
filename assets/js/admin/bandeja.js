@@ -254,7 +254,8 @@
     var ventanaBtn = VENTANA
       ? el('button', { type: 'button', class: 'wa-ib', title: 'Abrir en la pantalla completa del panel', 'aria-label': 'Pantalla completa', onclick: pantallaCompleta }, [A.icon('i-layout', 'icon-sm')])
       : el('button', { type: 'button', class: 'wa-ib solo-pc', title: 'Abrir los chats en una ventana aparte', 'aria-label': 'Abrir en ventana aparte', onclick: abrirVentana }, [A.icon('i-external', 'icon-sm')]);
-    lista.appendChild(el('div', { class: 'wa-lh' }, [el('b', { text: 'Chats' }), el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true), ventanaBtn,
+    var tituloChats = el('b', { text: 'Chats' });
+    lista.appendChild(el('div', { class: 'wa-lh' }, [tituloChats, el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true), ventanaBtn,
       el('button', { type: 'button', class: 'wa-ib', title: 'Nueva conversación', 'aria-label': 'Nueva conversación', onclick: nuevaConv }, [A.icon('i-plus', 'icon-sm')])])]));
     var estadoSinc = el('div', { class: 'wa-sinc', hidden: true });
     lista.appendChild(estadoSinc);
@@ -295,14 +296,19 @@
       cargar(false);
     }
 
+    // Filtros por icono (sin scroll): todos, no leídos y una pestaña por red social; la pantalla toma el color de la red elegida
+    var CANALES = [['todos', 'Todos los chats', 'i-inbox'], ['no_leidos', 'No leídos', 'i-mail'], ['whatsapp', 'WhatsApp', 'i-whatsapp'], ['instagram', 'Instagram', 'i-instagram'], ['messenger', 'Messenger', 'i-messenger']];
     function pintarFiltros() {
       filtros.innerHTML = '';
-      [['todos', 'Todos'], ['no_leidos', 'No leídos'], ['whatsapp', 'WhatsApp'], ['instagram', 'Instagram'], ['messenger', 'Messenger']].forEach(function (f) {
-        if ((f[0] === 'instagram' || f[0] === 'messenger') && !convs.some(function (c) { return c.canal === f[0]; })) return;
-        var n = f[0] === 'no_leidos' ? convs.filter(function (c) { return c.no_leidos; }).length : 0;
-        filtros.appendChild(el('button', { type: 'button', role: 'tab', 'aria-selected': String(st.canal === f[0]), class: 'wa-chip' + (st.canal === f[0] ? ' on' : ''), onclick: function () { st.canal = f[0]; pintarFiltros(); pintarLista(); } },
-          [el('span', { text: f[1] }), n ? el('span', { class: 'wa-chip-n', text: n }) : null]));
+      CANALES.forEach(function (f) {
+        var n = f[0] === 'no_leidos' ? convs.filter(function (c) { return c.no_leidos; }).length
+          : f[0] === 'todos' ? 0 : convs.filter(function (c) { return c.canal === f[0] && c.no_leidos; }).length;
+        filtros.appendChild(el('button', { type: 'button', role: 'tab', title: f[1], 'aria-label': f[1], 'aria-selected': String(st.canal === f[0]), class: 'wa-tab t-' + f[0] + (st.canal === f[0] ? ' on' : ''), onclick: function () { st.canal = f[0]; pintarFiltros(); pintarLista(); } },
+          [A.icon(f[2], 'icon-sm' + (/^i-(whatsapp|messenger)$/.test(f[2]) ? ' icon-fill' : '')), n ? el('span', { class: 'wa-chip-n', text: n > 99 ? '99+' : n }) : null]));
       });
+      var actual = CANALES.find(function (f) { return f[0] === st.canal; }) || CANALES[0];
+      tituloChats.textContent = st.canal === 'todos' ? 'Chats' : actual[1];
+      wrap.dataset.canal = st.canal;
     }
     function pasa(c) {
       if (st.canal === 'no_leidos' ? !c.no_leidos : st.canal !== 'todos' && c.canal !== st.canal) return false;
@@ -316,7 +322,7 @@
       items.innerHTML = '';
       var vis = convs.filter(pasa);
       if (!vis.length) {
-        items.appendChild(el('div', { class: 'wa-nada', text: !convs.length ? 'Aún no hay chats. Los mensajes de WhatsApp, Instagram y Messenger llegan aquí solos.' : st.busca ? 'No hay chats que coincidan con «' + st.busca + '».' : st.etapa === 'sin_responder' ? '¡Todo respondido! Nadie espera respuesta.' : 'No hay chats con este filtro.' }));
+        items.appendChild(el('div', { class: 'wa-nada', text: !convs.length ? 'Aún no hay chats. Los mensajes de WhatsApp, Instagram y Messenger llegan aquí solos.' : st.busca ? 'No hay chats que coincidan con «' + st.busca + '».' : st.etapa === 'sin_responder' ? '¡Todo respondido! Nadie espera respuesta.' : st.canal === 'instagram' && !convs.some(function (c) { return c.canal === 'instagram'; }) ? 'Aún no hay chats de Instagram. Cuando alguien escriba al Instagram de AVA, aparece aquí (Ajustes → Integraciones → Meta).' : st.canal === 'messenger' && !convs.some(function (c) { return c.canal === 'messenger'; }) ? 'Aún no hay chats de Messenger. Cuando alguien escriba a la página de Facebook de AVA, aparece aquí (Ajustes → Integraciones → Meta).' : st.canal === 'no_leidos' ? '¡Todo leído!' : 'No hay chats con este filtro.' }));
         return;
       }
       vis.forEach(function (c) {

@@ -198,7 +198,15 @@ async function sincronizar(db: SupabaseClient) {
   const t0 = Date.now(), S = K.WAHA_SESSION;
   let chats: Record<string, any>[] = [];
   try { chats = await wahaJson(`/api/${S}/chats/overview?limit=60`); } catch (_) {
-    chats = await wahaJson(`/api/${S}/chats?limit=60&sortBy=conversationTimestamp&sortOrder=desc`);
+    try { chats = await wahaJson(`/api/${S}/chats?limit=60&sortBy=conversationTimestamp&sortOrder=desc`); } catch (e) {
+      // Sin «store» WAHA no guarda chats: se activa solo y la sesión se reinicia (no hace falta escanear el QR)
+      if (/store/i.test((e as Error).message)) {
+        await configurar();
+        await log(db, 'sincronizar', true, 'Se activó el historial de chats de WhatsApp (store de NOWEB).');
+        return { error: 'Activé el historial de chats de WhatsApp. La conexión se reinicia; en 1 o 2 minutos vuelve a tocar Sincronizar. Los chats que lleguen desde ahora siempre se podrán traer.' };
+      }
+      throw e;
+    }
   }
   let revisados = 0, nuevos = 0;
   for (const ch of chats || []) {
@@ -367,6 +375,17 @@ async function vigilar(db: SupabaseClient) {
     const r = await waha('/api/sessions/' + K.WAHA_SESSION + '/' + (e.estado === 'FAILED' ? 'restart' : 'start'), 'POST').catch(() => null);
     accion = r && r.ok ? 'reiniciada' : 'no se pudo reiniciar';
   }
+  // Historial de chats (store de NOWEB): si está apagado, se activa una sola vez
+  if (e.estado === 'WORKING') {
+    const ses = await wahaJson('/api/sessions/' + K.WAHA_SESSION).catch(() => null);
+    const motor = String(ses?.engine?.engine || ses?.engine || '').toUpperCase();
+    if (ses && !ses.config?.noweb?.store?.enabled && (!motor || motor.includes('NOWEB')) && !h.store_intentado) {
+      await guardarSalud(db, { ...(await salud(db)), store_intentado: new Date().toISOString() });   // se intenta una sola vez
+      await configurar().catch(() => null);
+      await log(db, 'waha_sesion', true, 'Se activó el historial de chats de WhatsApp (store de NOWEB) para poder sincronizar.');
+      accion = accion || 'historial activado';
+    }
+  }
   // ¿Se reinició el servidor de WAHA? (cambia su hora de arranque)
   let arranque = h.arranque || null;
   try { const r = await waha('/api/server/status'); if (r.ok) { const j = await r.json(); arranque = j.startTimestamp || arranque; } } catch (_) { /* versiones viejas no lo tienen */ }
@@ -377,13 +396,14 @@ async function vigilar(db: SupabaseClient) {
   const h2 = await salud(db);
   await guardarSalud(db, { ...h2, arranque, reinicios, ultima_revision: new Date().toISOString() });
   if (nuevo === 'SIN_CONEXION' && h.estado !== 'SIN_CONEXION') await log(db, 'waha_sesion', false, 'El servidor de WhatsApp (WAHA) no responde: ' + (e.error || 'sin respuesta'));
-  if (accion) await log(db, 'waha_sesion', accion === 'reiniciada', 'Sesión de WhatsApp ' + accion + ' automáticamente (estaba «' + e.estado + '»).');
+  if (accion && accion !== 'historial activado') await log(db, 'waha_sesion', accion === 'reiniciada', 'Sesión de WhatsApp ' + accion + ' automáticamente (estaba «' + e.estado + '»).');
   return { ...e, accion, reinicios_24h: reinicios.length, caidas_24h: (h2.caidas || []).length };
 }
 
 /* ---------- Sesión: conectar con QR ---------- */
 async function configurar() {
-  const config = { webhooks: [{ url: FN + '?k=' + await tokenWebhook(), events: ['message.any', 'message.ack', 'session.status'] }] };
+  // NOWEB necesita su «store» para poder listar chats y traer el historial (Sincronizar)
+  const config = { webhooks: [{ url: FN + '?k=' + await tokenWebhook(), events: ['message.any', 'message.ack', 'session.status'] }], noweb: { store: { enabled: true, fullSync: true } } };
   const s = K.WAHA_SESSION;
   const ex = await waha('/api/sessions/' + s);
   if (ex.status === 404) {
