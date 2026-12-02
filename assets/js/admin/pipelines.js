@@ -35,7 +35,10 @@
   var CERRADAS = ['cerrado', 'excluido', 'graduado'];
   var OBJECIONES = { yo_te_aviso: 'Yo te aviso', tercero: 'Depende de un tercero', dinero: 'Tema dinero', otras_propuestas: 'Otras propuestas', no_califica: 'No califica', otra: 'Otra' };
   var TIPO_ALIADO = { realtor: 'Realtor', loan_officer: 'Loan officer', otro: 'Otro aliado' };
-  var st = { tab: 'venta', buscar: '', historial: false, mes: A.hoyISO().slice(0, 7) };
+  function leer(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+  function guardarPref(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } }
+  var st = { tab: 'venta', buscar: '', historial: false, mes: A.hoyISO().slice(0, 7),
+    vista: leer('ava_pl_vista', innerWidth <= 960 ? 'lista' : 'tablero'), compacto: leer('ava_pl_compacto', '1') === '1' };
   var ui = {};
   function etapaDe(p, e) { return PIPES[p].etapas.filter(function (y) { return y[0] === e; })[0]; }
   function nombreEtapa(p, e) { var x = etapaDe(p, e); return x ? x[1] : e; }
@@ -89,8 +92,47 @@
       pipe === 'venta' ? el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { nuevoLead(cargar); } }, [A.icon('i-plus'), el('span', { text: 'Nuevo lead' })]) : null]));
     box.appendChild(el('p', { class: 'muted pl-sub' }, [P.n + ' · ' + P.sub + '. ', el('span', { class: 'pl-tag auto', text: 'Automático' }), ' manda sus mensajes solo; ', el('span', { class: 'pl-tag', text: 'Manual' }), ' lo llevas tú. Las tarjetas avanzan solas y también puedes arrastrarlas. Si el lead responde, su secuencia se detiene.']));
     box.appendChild(resumen);
+    // Cambiar entre tablero y lista, y encoger las etapas vacías
+    var bVista = {}, compacto = el('input', { type: 'checkbox' }); compacto.checked = st.compacto;
+    var lCompacto = el('label', { class: 'pl-toggle' }, [compacto, el('span', { text: 'Encoger etapas vacías' })]);
+    var vistaSel = el('div', { class: 'pl-vistas', role: 'group', 'aria-label': 'Vista' }, [['tablero', 'Tablero', 'i-grid'], ['lista', 'Lista', 'i-list']].map(function (v) {
+      return (bVista[v[0]] = el('button', { type: 'button', class: 'pl-vista', 'data-v': v[0], onclick: function () { st.vista = v[0]; guardarPref('ava_pl_vista', v[0]); tab.scrollLeft = 0; pintar(); } }, [A.icon(v[2]), el('span', { text: v[1] })]));
+    }));
+    compacto.addEventListener('change', function () { st.compacto = compacto.checked; guardarPref('ava_pl_compacto', compacto.checked ? '1' : '0'); pintar(); });
+    box.appendChild(el('div', { class: 'pl-barra' }, [vistaSel, lCompacto]));
+    // Mapa de etapas: saltar a una etapa o soltar ahí una tarjeta para moverla sin desplazarse
+    var flechaI = el('button', { type: 'button', class: 'pl-flecha', 'aria-label': 'Etapas anteriores', onclick: function () { tab.scrollBy({ left: -tab.clientWidth * 0.8, behavior: 'smooth' }); } }, [A.icon('i-chevron-left')]);
+    var flechaD = el('button', { type: 'button', class: 'pl-flecha', 'aria-label': 'Etapas siguientes', onclick: function () { tab.scrollBy({ left: tab.clientWidth * 0.8, behavior: 'smooth' }); } }, [A.icon('i-chevron-right')]);
+    var mapa = el('div', { class: 'pl-mapa' });
+    var nav = el('div', { class: 'pl-nav' }, [flechaI, mapa, flechaD]);
+    box.appendChild(nav);
     var tab = el('div', { class: 'pl-board' });
     box.appendChild(tab);
+    // Al arrastrar cerca de un borde, el tablero se desplaza solo
+    tab.addEventListener('dragover', function (ev) {
+      var r = tab.getBoundingClientRect(), z = 80;
+      if (ev.clientX < r.left + z) tab.scrollLeft -= 22; else if (ev.clientX > r.right - z) tab.scrollLeft += 22;
+    });
+    var marcar = null;
+    tab.addEventListener('scroll', function () { cancelAnimationFrame(marcar); marcar = requestAnimationFrame(marcarVisibles); }, { passive: true });
+    function marcarVisibles() {
+      if (st.vista !== 'tablero') return;
+      var l = tab.scrollLeft, r = l + tab.clientWidth;
+      tab.querySelectorAll('.pl-col').forEach(function (c) {
+        var chip = mapa.querySelector('[data-etapa="' + c.dataset.etapa + '"]'); if (!chip) return;
+        chip.classList.toggle('vis', c.offsetLeft + c.offsetWidth - 30 > l && c.offsetLeft + 30 < r);
+      });
+      var v = mapa.querySelector('.pl-chipe.vis');
+      if (v && (v.offsetLeft < mapa.scrollLeft || v.offsetLeft > mapa.scrollLeft + mapa.clientWidth - 60)) mapa.scrollTo({ left: v.offsetLeft - 6, behavior: 'smooth' });
+      flechaI.disabled = l <= 2; flechaD.disabled = r >= tab.scrollWidth - 2;
+    }
+    function irA(etapa) {
+      var c = tab.querySelector('[data-etapa="' + etapa + '"]'); if (!c) return;
+      if (st.vista === 'lista') { c.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      c.classList.add('abierta');
+      tab.scrollTo({ left: Math.max(0, c.offsetLeft - 8), behavior: 'smooth' });
+      c.classList.remove('brilla'); void c.offsetWidth; c.classList.add('brilla');
+    }
     var lista = [], cfg = {}, equipo = await A.equipo();
     var eqNom = {}; equipo.forEach(function (m) { eqNom[m.user_id] = m.nombre || m.email; });
 
@@ -104,7 +146,11 @@
     function pintar() {
       var t = st.buscar.trim().toLowerCase(), dig = t.replace(/\D/g, '');
       var vis = lista.filter(function (o) { return !t || (o.nombre || '').toLowerCase().indexOf(t) !== -1 || (dig.length >= 3 && (o.telefono || '').replace(/\D/g, '').indexOf(dig) !== -1); });
-      tab.innerHTML = '';
+      var sl = tab.scrollLeft;
+      tab.innerHTML = ''; mapa.innerHTML = '';
+      tab.className = st.vista === 'lista' ? 'pl-lista' : 'pl-board';
+      Object.keys(bVista).forEach(function (k) { bVista[k].classList.toggle('on', st.vista === k); bVista[k].setAttribute('aria-pressed', st.vista === k ? 'true' : 'false'); });
+      lCompacto.hidden = st.vista !== 'tablero';
       var abiertas = vis.filter(function (o) { return o.estado === 'abierta'; });
       var total = abiertas.reduce(function (a, o) { return a + Number(o.valor || 0); }, 0);
       resumen.innerHTML = '';
@@ -118,7 +164,13 @@
         var suma = deEtapa.filter(function (o) { return o.estado === 'abierta'; }).reduce(function (a, o) { return a + Number(o.valor || 0); }, 0);
         var ce = cfg && cfg[pipe] && cfg[pipe][e[0]];
         var esAuto = !!(ce && ce.auto && (ce.pasos || []).length);
-        var col = el('div', { class: 'pl-col' + (CERRADAS.indexOf(e[0]) !== -1 ? ' fin' : ''), 'data-etapa': e[0] }, [
+        var chip = el('button', { type: 'button', class: 'pl-chipe' + (deEtapa.length ? '' : ' cero'), 'data-etapa': e[0], title: e[1] + ' · ' + e[2], onclick: function () { irA(e[0]); } },
+          [el('i', { text: i + 1 }), el('span', { text: e[1] }), el('b', { text: deEtapa.length })]);
+        soltable(chip, e[0]);
+        mapa.appendChild(chip);
+        if (st.vista === 'lista') { tab.appendChild(grupo(e, i, deEtapa, esAuto, suma)); return; }
+        var col = el('div', { class: 'pl-col' + (CERRADAS.indexOf(e[0]) !== -1 ? ' fin' : '') + (st.compacto && !deEtapa.length ? ' vacia' : ''), 'data-etapa': e[0] }, [
+          el('button', { type: 'button', class: 'pl-col-mini', title: e[1] + ' · sin tarjetas', onclick: function () { col.classList.add('abierta'); } }, [el('span', { class: 'pl-n', text: i + 1 }), el('span', { class: 'pl-mini-t', text: e[1] }), el('span', { class: 'pl-cnt', text: '0' })]),
           el('div', { class: 'pl-col-h' }, [el('span', { class: 'pl-n', text: i + 1 }), el('div', null, [el('b', { text: e[1] }), el('small', { text: e[2] }),
             el('span', { class: 'pl-tag' + (esAuto ? ' auto' : ''), text: esAuto ? 'Automático' : 'Manual' })]),
             el('span', { class: 'pl-cnt', text: deEtapa.length })]),
@@ -128,15 +180,42 @@
         deEtapa.forEach(function (o) { cuerpo.appendChild(tarjeta(o)); });
         if (!deEtapa.length) cuerpo.appendChild(el('div', { class: 'pl-vacio', text: 'Sin tarjetas' }));
         col.appendChild(cuerpo);
-        col.addEventListener('dragover', function (ev) { ev.preventDefault(); col.classList.add('sobre'); });
-        col.addEventListener('dragleave', function () { col.classList.remove('sobre'); });
-        col.addEventListener('drop', function (ev) {
-          ev.preventDefault(); col.classList.remove('sobre');
-          var id = ev.dataTransfer.getData('text/plain'), o = lista.filter(function (x) { return x.id === id; })[0];
-          if (o && o.etapa !== e[0]) mover(o, e[0]);
-        });
+        soltable(col, e[0]);
         tab.appendChild(col);
       });
+      if (st.vista === 'tablero') { tab.scrollLeft = sl; marcarVisibles(); }
+      nav.classList.toggle('lista', st.vista === 'lista');
+    }
+    function soltable(nodo, etapa) {
+      nodo.addEventListener('dragover', function (ev) { ev.preventDefault(); nodo.classList.add('sobre'); });
+      nodo.addEventListener('dragleave', function () { nodo.classList.remove('sobre'); });
+      nodo.addEventListener('drop', function (ev) {
+        ev.preventDefault(); nodo.classList.remove('sobre');
+        var id = ev.dataTransfer.getData('text/plain'), o = lista.filter(function (x) { return x.id === id; })[0];
+        if (o && o.etapa !== etapa) mover(o, etapa);
+      });
+    }
+    // Vista de lista: cada etapa con sus tarjetas y un selector para cambiar de etapa sin arrastrar
+    function grupo(e, i, deEtapa, esAuto, suma) {
+      var g = el('section', { class: 'pl-grupo' + (deEtapa.length ? '' : ' vacio'), 'data-etapa': e[0] }, [
+        el('div', { class: 'pl-grupo-h' }, [el('span', { class: 'pl-n', text: i + 1 }), el('b', { text: e[1] }), el('small', { class: 'muted', text: e[2] }),
+          el('span', { class: 'pl-tag' + (esAuto ? ' auto' : ''), text: esAuto ? 'Automático' : 'Manual' }),
+          suma ? el('span', { class: 'pl-valor', text: A.dinero(suma) }) : null, el('span', { class: 'pl-cnt', text: deEtapa.length })])
+      ]);
+      deEtapa.forEach(function (o) {
+        var dias = Math.floor((Date.now() - new Date(o.etapa_at).getTime()) / 864e5);
+        var s = el('select', { class: 'input sm pl-mover', 'aria-label': 'Mover a otra etapa' }, PIPES[pipe].etapas.map(function (x, j) { return el('option', { value: x[0], text: (j + 1) + '. ' + x[1] }); }));
+        s.value = o.etapa;
+        s.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        s.addEventListener('change', function () { if (s.value !== o.etapa) mover(o, s.value); });
+        var fila = el('div', { class: 'pl-fila' + (o.estado !== 'abierta' ? ' cerrada' : ''), role: 'button', tabindex: '0', onclick: function () { detalle(o, cargar); } }, [
+          el('div', { class: 'pl-fila-n' }, [el('b', { text: o.nombre || 'Sin nombre' }), el('small', { class: 'muted', text: [o.telefono, o.servicio && A.SERVICIOS[o.servicio] ? A.SERVICIOS[o.servicio].corto : '', dias === 0 ? 'hoy en esta etapa' : dias + (dias === 1 ? ' día' : ' días') + ' aquí'].filter(Boolean).join(' · ') })]),
+          o.valor ? el('span', { class: 'pl-valor', text: A.dinero(o.valor) }) : null,
+          s]);
+        fila.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target === fila) detalle(o, cargar); });
+        g.appendChild(fila);
+      });
+      return g;
     }
     function tarjeta(o) {
       var dias = Math.floor((Date.now() - new Date(o.etapa_at).getTime()) / 864e5);
