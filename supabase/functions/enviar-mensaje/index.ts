@@ -3,7 +3,10 @@
 //   adjunto = { path, nombre, tipo } de un archivo ya subido al bucket «chat» en la carpeta de la conversación.
 // - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo recibos y
 //   recordatorios de cita (y los de los pipelines si se encienden), en horario de oficina, pocos por vez y uno por cliente al día
-//   (los de los pipelines, uno cada 10 horas). Los cobros nunca salen solos.
+//   (los de los pipelines, uno cada 10 horas). De los cobros solo salen solos los recordatorios de pago (si están permitidos)
+//   y siempre se revisa antes que la factura siga pendiente.
+// - Reglas para cuidar el número: a quien escribió BAJA no le llega nada automático, y con WAHA los avisos automáticos solo
+//   van a quien ya nos escribió alguna vez por WhatsApp (salvo recibos y recordatorios de cita).
 // - { estado: true }: dice qué integraciones están conectadas (sin mostrar claves).
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -11,9 +14,11 @@ const GRAPH = 'https://graph.facebook.com/' + (Deno.env.get('META_GRAPH_VERSION'
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
 const VENTANA = 24 * 3600e3;
 // Envío automático: tipos permitidos y cuántos por ronda (el cron corre cada 10 minutos)
-// Los cobros NUNCA salen solos: esperan en la cola a que alguien los apruebe.
+// Los cobros esperan en la cola a que alguien los apruebe; solo «recordatorio_pago» puede salir solo si se permite en Automatizaciones.
 const TIPOS_AUTO = ['recibo', 'recordatorio_cita'];
 const COBROS = ['factura_nueva', 'recordatorio_factura', 'recordatorio_pago', 'cobro_atrasado'];
+// Estos sí pueden llegarle a quien pidió BAJA o nunca nos escribió: los pidió el cliente
+const TRANSACCIONALES = ['recibo', 'recordatorio_cita', 'baja'];
 const POR_RONDA = 3;
 
 // Claves de integración: primero los secretos de Supabase, si no las guardadas desde el panel (Vault).
@@ -172,10 +177,32 @@ async function enviarConversacion(db: SupabaseClient, convId: string, texto: str
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 async function cobroInvalido(db: SupabaseClient, m: Record<string, any>): Promise<string | null> {
   const id = String(m.clave_unica || '').match(UUID)?.[0];
-  if (!id || !/^(fac|facenv|facnueva|atrasado):/.test(m.clave_unica || '')) return null;
+  if (id && /^planv:/.test(m.clave_unica || '')) {
+    const { data: p } = await db.from('planes').select('activo,estado_cobro').eq('id', id).maybeSingle();
+    if (!p || !p.activo) return 'La mensualidad ya no está activa';
+    if (p.estado_cobro === 'activo') return 'La mensualidad ya se cobra sola con tarjeta';
+    return null;
+  }
+  if (!id || !/^(fac|facenv|facnueva|atrasado|facv):/.test(m.clave_unica || '')) return null;
   const { data: f } = await db.from('facturas').select('estado,pago_id').eq('id', id).maybeSingle();
   if (!f) return 'La factura ya no existe';
   if (f.estado !== 'pendiente' || f.pago_id) return 'La factura ya está ' + (f.estado === 'pendiente' ? 'pagada' : f.estado);
+  return null;
+}
+
+// Formulario incompleto («form:<solicitud>:n») y resumen de ronda («ronda:<tarjeta>:mes»): se revisan justo antes de enviar
+async function avisoInvalido(db: SupabaseClient, m: Record<string, any>): Promise<string | null> {
+  const k = String(m.clave_unica || '').split(':');
+  if (k[0] === 'form' && UUID.test(k[1] || '')) {
+    const { data: s } = await db.from('solicitudes').select('estado,faltan').eq('id', k[1]).maybeSingle();
+    if (!s) return 'La solicitud ya no existe';
+    if (!['nuevo', 'en_proceso'].includes(s.estado)) return 'La solicitud ya no está abierta';
+    if (Array.isArray(s.faltan) && !s.faltan.length) return 'Ya completó su formulario';
+  }
+  if (k[0] === 'ronda' && UUID.test(k[1] || '')) {
+    const { data: o } = await db.from('oportunidades').select('estado,pipeline').eq('id', k[1]).maybeSingle();
+    if (!o || o.estado !== 'abierta' || o.pipeline !== 'credito') return 'El proceso de crédito ya no está abierto';
+  }
   return null;
 }
 
@@ -191,7 +218,7 @@ async function pipelineInvalido(db: SupabaseClient, m: Record<string, any>): Pro
   return null;
 }
 
-async function enviarCola(db: SupabaseClient, colaId: string, autor: string | null): Promise<Envio> {
+async function enviarCola(db: SupabaseClient, colaId: string, autor: string | null, cobroSolo = false): Promise<Envio> {
   const { data: m } = await db.from('cola_mensajes').select('*').eq('id', colaId).eq('estado', 'pendiente').maybeSingle();
   if (!m) return { ok: false, error: 'Mensaje no encontrado o ya enviado' };
   if (!estado().whatsapp) return { ok: false, codigo: 'no_conectado', error: 'WhatsApp no está conectado' };
@@ -208,9 +235,14 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
       return { ok: false, codigo: 'pipeline_invalido', error: motivo };
     }
   }
+  const motivoAviso = await avisoInvalido(db, m);
+  if (motivoAviso) {
+    await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivoAviso }).eq('id', m.id);
+    return { ok: false, codigo: 'aviso_invalido', error: motivoAviso };
+  }
   // Cobros: se revisa la factura justo antes de enviar. Si ya está pagada o cancelada, el aviso se cancela.
   if (COBROS.includes(m.tipo)) {
-    if (!autor) return { ok: false, codigo: 'requiere_aprobacion', error: 'Los cobros no se envían solos: necesitan aprobación' };
+    if (!autor && !(cobroSolo && m.tipo === 'recordatorio_pago')) return { ok: false, codigo: 'requiere_aprobacion', error: 'Los cobros no se envían solos: necesitan aprobación' };
     const motivo = await cobroInvalido(db, m);
     if (motivo) {
       await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivo }).eq('id', m.id);
@@ -219,7 +251,17 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
     }
   }
   const contacto = tel.length === 10 ? tel : tel.slice(-10);
-  const { data: conv } = await db.from('conversaciones').select('id,ultimo_entrante_at').eq('canal', 'whatsapp').in('contacto', [tel, '1' + contacto, contacto]).order('ultimo_at', { ascending: false }).limit(1).maybeSingle();
+  const { data: conv } = await db.from('conversaciones').select('id,ultimo_entrante_at,no_molestar').eq('canal', 'whatsapp').in('contacto', [tel, '1' + contacto, contacto]).order('ultimo_at', { ascending: false }).limit(1).maybeSingle();
+  if (!TRANSACCIONALES.includes(m.tipo)) {
+    // Pidió BAJA: no se le manda nada que no haya pedido
+    const motivo = conv?.no_molestar ? 'Pidió no recibir mensajes automáticos (BAJA)'
+      // Con WAHA (número normal) los automáticos solo van a quien ya nos escribió: escribirle en frío puede bloquear el número
+      : (!autor && wahaOn() && !conv?.ultimo_entrante_at) ? 'Nunca nos ha escrito por WhatsApp: no se envía solo para cuidar el número (puedes enviarlo tú)' : null;
+    if (motivo) {
+      await db.from('cola_mensajes').update(autor ? { error: motivo } : { estado: 'cancelado', error: motivo }).eq('id', m.id);
+      if (conv?.no_molestar || !autor) return { ok: false, codigo: 'no_molestar', error: motivo };
+    }
+  }
   const abierta = conv?.ultimo_entrante_at && Date.now() - new Date(conv.ultimo_entrante_at).getTime() < VENTANA;
   const primerNombre = (m.nombre || '').split(' ')[0];
   const r = wahaOn() ? await wahaTexto(tel, m.texto) : abierta ? await waTexto(tel, m.texto) : await waPlantilla(tel, primerNombre, m.texto);
@@ -255,8 +297,10 @@ Deno.serve(async (req) => {
     const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle();
     const cfg = aj?.valor || {};
     if (!cfg.envio_automatico || !estado().whatsapp) return json(req, 200, { enviados: 0, motivo: 'envío automático apagado o WhatsApp sin conectar' });
-    // Solo salen solos recibos y recordatorios de cita. Los cobros y todo lo demás esperan en la cola a que alguien los apruebe.
-    const tipos: string[] = (Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO).filter((t: string) => !COBROS.includes(t));
+    // Salen solos los tipos elegidos en Automatizaciones. De los cobros, solo el recordatorio de pago (si se permite).
+    const cobroSolo = !!cfg.recordatorio_pago?.activo && cfg.recordatorio_pago?.solos !== false;
+    const tipos: string[] = (Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO)
+      .filter((t: string) => !COBROS.includes(t) || (t === 'recordatorio_pago' && cobroSolo));
     // Horario de oficina de Dallas: lunes a sábado de 9 a. m. a 7 p. m.
     const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' }));
     if (ahora.getDay() === 0 || ahora.getHours() < 9 || ahora.getHours() >= 19) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
@@ -279,7 +323,7 @@ Deno.serve(async (req) => {
       const grupo = p.tipo === 'pipeline' ? yaPipe : ya;
       if (grupo.has(tel)) continue;
       if (enviados) await espera(20000 + Math.random() * 20000); // pausa de persona entre mensajes
-      const r = await enviarCola(db, p.id, null);
+      const r = await enviarCola(db, p.id, null, cobroSolo);
       if (r.ok) { enviados++; grupo.add(tel); }
     }
     return json(req, 200, { enviados });

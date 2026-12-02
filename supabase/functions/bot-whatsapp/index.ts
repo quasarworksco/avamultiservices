@@ -190,6 +190,7 @@ async function elegible(conv: Record<string, any>, cfg: Cfg) {
   if (!cfg.activo) return 'bot apagado';
   if (conv.canal !== 'whatsapp') return 'otro canal';
   if (conv.bot === 'apagado') return 'apagado en este chat';
+  if (conv.no_molestar) return 'pidió no recibir mensajes automáticos (BAJA)';
   if (conv.bot_hasta && new Date(conv.bot_hasta).getTime() > Date.now()) return 'lo atiende una persona';
   if (conv.cliente_id && !conv.bot_cliente) return 'ya es cliente';
   const tel = /^\d{7,15}$/.test(conv.contacto) ? conv.contacto.slice(-10) : null;

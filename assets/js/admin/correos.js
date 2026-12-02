@@ -100,7 +100,7 @@
   /* ---------- Pestaña «Correos» de Mensajes ---------- */
   var FILTROS = [['todos', 'Todos'], ['sin_leer', 'Sin leer'], ['enviados', 'Enviados'], ['pendientes', 'Por salir'], ['error', 'Con error']];
   var st = { filtro: 'todos', hilo: null, busca: '' };
-  var TIPO = { pipeline: 'Automático', propuesta: 'Propuesta', factura: 'Factura', recibo: 'Recibo', cobro: 'Enlace de pago', manual: '', respuesta: '' };
+  var TIPO = { pipeline: 'Automático', propuesta: 'Propuesta', factura: 'Factura', recibo: 'Recibo', cobro: 'Cobro', formulario: 'Formulario', ronda: 'Avance del mes', manual: '', respuesta: '' };
 
   A.panelCorreos = async function (cont, acts) {
     var est = await estado(true);
