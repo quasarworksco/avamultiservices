@@ -405,8 +405,9 @@ async function vigilar(db: SupabaseClient) {
 
 /* ---------- Sesión: conectar con QR ---------- */
 async function configurar() {
-  // NOWEB necesita su «store» para poder listar chats y traer el historial (Sincronizar)
-  const config = { webhooks: [{ url: FN + '?k=' + await tokenWebhook(), events: ['message.any', 'message.ack', 'session.status'] }], noweb: { store: { enabled: true, fullSync: true } } };
+  // NOWEB necesita su «store» para poder listar chats (Sincronizar). Sin «fullSync»: bajar todo el historial
+  // satura un servidor pequeño (1 GB) y hace que se caiga la conexión; los chats recientes alcanzan.
+  const config = { webhooks: [{ url: FN + '?k=' + await tokenWebhook(), events: ['message.any', 'message.ack', 'session.status'] }], noweb: { store: { enabled: true, fullSync: false } } };
   const s = K.WAHA_SESSION;
   const ex = await waha('/api/sessions/' + s);
   if (ex.status === 404) {
