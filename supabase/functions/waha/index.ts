@@ -172,7 +172,10 @@ async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones 
   const ins = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: fromMe ? 'saliente' : 'entrante', texto: texto.slice(0, 4000),
     estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos }).select('id').single();
   if (ins.error) { if (ins.error.code === '23505') return false; throw new Error('mensaje: ' + ins.error.message); }
-  if (!fromMe && !op.historial) {
+  // Mensajes atrasados (WhatsApp los entrega tarde tras una desconexión): se guardan y cuentan como no leídos,
+  // pero el bot, la IA y la respuesta automática no se disparan por ellos
+  const atrasado = Date.now() - fecha.getTime() > 10 * 60e3;
+  if (!fromMe && !op.historial && !atrasado) {
     // Contactos nuevos y prospectos: los atiende el bot (si está encendido); a los demás, la respuesta fuera de horario
     const bot = await pasarAlBot(db, conv, ins.data.id);
     // La respuesta automática se envía en segundo plano para no demorar el webhook

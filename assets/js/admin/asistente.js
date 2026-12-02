@@ -132,7 +132,7 @@
   function esc(e) { if (e.key === 'Escape') cerrar(); }
 
   // El botón aparece cuando se sabe quién entró y si tiene permiso de Cobros
-  var boton = el('button', { class: 'as-fab', type: 'button', hidden: true, 'aria-label': 'Abrir el asistente', title: 'Asistente AVA', onclick: abrir }, [A.icon('i-sparkles', 'icon-sm'), el('b', { text: 'Asistente' })]);
+  var boton = el('button', { class: 'as-fab', type: 'button', hidden: true, 'aria-label': 'Abrir el asistente', title: 'Asistente AVA', onclick: abrir }, [el('img', { class: 'as-logo', src: '../assets/img/dgp-blanco.png', alt: '', width: '28', height: '28', decoding: 'async' }), el('b', { text: 'Asistente' })]);
   document.body.appendChild(boton);
   var intentos = 0, t = setInterval(function () {
     intentos++;

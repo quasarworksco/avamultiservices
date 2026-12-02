@@ -2412,3 +2412,6 @@ html[data-tema="mono"] .as-fab { background: radial-gradient(120% 120% at 30% 20
 @media (min-width: 961px) {
   .main:has(.inbox) { padding-bottom: 0; }
 }
+.as-fab .as-logo { width: 28px; height: 28px; display: block; object-fit: contain; transition: transform 0.35s cubic-bezier(0.23, 1, 0.32, 1); pointer-events: none; }
+.as-fab:hover .as-logo { transform: scale(1.08); }
+@media (max-width: 960px) { .as-fab .as-logo { width: 26px; height: 26px; } }
