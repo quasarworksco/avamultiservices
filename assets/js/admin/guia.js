@@ -29,7 +29,7 @@
         { sel: '.as-fab', t: 'Tu asistente', x: 'Escríbele con palabras normales lo que necesitas —por ejemplo «¿qué tengo pendiente hoy?»— y te ayuda a encontrarlo o hacerlo.' },
         { sel: '[data-apariencia]', t: 'Colores', x: 'Aquí cambias los colores y la decoración del CRM a tu gusto. Solo cambia en tu pantalla.' },
         { sel: ['.mtop-yo', '.mtop [data-mi-clave]'], t: 'Tu cuenta', x: 'Tu nombre. Con el candado cambias tu contraseña y con la flecha cierras sesión.' },
-        { sel: '[data-guia]', t: '¿Dudas? Aquí está la guía', x: 'Toca este botón cuando quieras repetir esta guía o ver la de otra sección. Cuando entres por primera vez a Mensajes o Clientes te mostraré cómo se usan.' }
+        { sel: '[data-guia]', t: '¿Dudas? Aquí está la guía', x: 'Toca este botón cuando quieras repetir esta guía o ver la de otra sección. La primera vez que entres a cada sección te ofreceré mostrarte cómo se usa.' }
       ]
     },
     bandeja: {
@@ -62,6 +62,87 @@
         { sel: '.card', texto: 'Casos ·', t: 'Sus casos', x: 'Cada servicio del cliente con la etapa en la que va. Toca uno para ver el detalle y moverlo de etapa.' },
         { sel: '.card', texto: 'Notas', t: 'Notas', x: 'Anota llamadas, acuerdos y pendientes. No olvides tocar «Guardar notas».' },
         { sel: '.card', texto: 'Cobros', perm: 'cobros', t: 'Cobros del cliente', x: 'Cuánto cuestan sus servicios, cuánto ha pagado y cuánto debe. Con «Registrar pago» anotas un pago.' }
+      ]
+    },
+    casos: {
+      nombre: 'Casos', desc: 'El trabajo de cada cliente, etapa por etapa.', ruta: 'casos', perm: 'casos|taxes',
+      pasos: [
+        { t: 'Casos: el trabajo en curso', x: 'Cada caso es un servicio que un cliente contrató (taxes, LLC, crédito…). Avanza por etapas hasta quedar terminado.' },
+        { sel: '.ph .btn-dark', texto: 'Nuevo caso', perm: 'casos', t: 'Crear un caso', x: 'Elige el cliente, el servicio, el precio y la fecha de entrega. También puedes crearlo desde la ficha del cliente.' },
+        { sel: '.tabs', t: 'Un tablero por servicio', x: 'Cada pestaña es un servicio. El número te dice cuántos casos activos tiene.' },
+        { sel: '.tools', t: 'Filtrar', x: 'Mira solo tus casos o los de otra persona del equipo. Marca «Mostrar cancelados» si necesitas ver los que se cancelaron.' },
+        { sel: '.board', t: 'Las etapas', x: 'Cada columna es una etapa. Cuando un caso avance, arrastra su tarjeta a la siguiente columna o ábrelo y cámbiale la etapa.', xm: 'Cada columna es una etapa; desliza a los lados para ver las demás. Para avanzar un caso, ábrelo y cámbiale la etapa.' },
+        { sel: '.kcard', t: 'La tarjeta del caso', x: 'Muestra el cliente, cuántos documentos ya tiene (por ejemplo «Docs 3/5») y la fecha de entrega, en rojo si ya venció. Tócala para ver todo el detalle.' }
+      ]
+    },
+    pipelines: {
+      nombre: 'Pipelines', desc: 'Seguir a cada prospecto hasta que contrata y las rondas de crédito.', ruta: 'pipelines/venta', perm: 'clientes|casos|mensajes',
+      en: /^#\/pipelines(\/(venta|credito))?\/?$/,
+      pasos: [
+        { t: 'Pipelines: de prospecto a cliente', x: 'Aquí sigues a cada persona desde que escribe hasta que contrata (Pipeline I) y, en crédito, cada ronda de disputas hasta que se gradúa (Pipeline II).' },
+        { sel: '.tabs', t: 'Las pestañas', x: '«Pipeline I · Ventas» y «Pipeline II · Disputas» son los tableros. En «Reporte» ves tus números, en «Aliados» quién te refiere clientes y en «Mensajes y reglas» decides qué mensaje automático sale en cada etapa.' },
+        { sel: '.pl-tools', t: 'Buscar y agregar', x: 'Busca a alguien por nombre o teléfono. Con «Nuevo lead» agregas a una persona a mano; los que escriben por WhatsApp o llenan la página web entran solos.' },
+        { sel: '.pl-sub', t: 'Automático o manual', x: 'Las etapas marcadas «Automático» mandan sus mensajes solas; las «Manual» las llevas tú. Si la persona contesta, su secuencia se detiene para que no le lleguen mensajes de más.' },
+        { sel: '.pl-barra', t: 'Tablero o lista', x: 'Cambia entre tablero y lista, y encoge las etapas vacías para ver más a la vez.' },
+        { sel: '.pl-nav', t: 'Mapa de etapas', x: 'Toca una etapa para saltar a ella, o suelta ahí una tarjeta para moverla sin desplazarte.' },
+        { sel: '.pl-card', t: 'La tarjeta', x: 'Cada tarjeta es una persona: qué servicio le interesa y cuándo sale su próximo mensaje. Tócala para ver el detalle o moverla de etapa. Cuando agenda una cita, pasa sola a la etapa de llamada.' },
+        { sel: '.tabs .tab', texto: 'Mensajes y reglas', t: 'Mensajes y reglas', x: 'Aquí cambias el texto de cada mensaje automático y cuánto tiempo espera antes de enviarse.' }
+      ]
+    },
+    agenda: {
+      nombre: 'Agenda', desc: 'Citas, reservas en línea y recordatorios.', ruta: 'agenda', perm: 'citas',
+      pasos: [
+        { sel: '.ph .btn-dark', texto: 'Nueva cita', t: 'Agendar una cita', x: 'Pon nombre, teléfono, servicio y hora. Si escribes su correo, le llega la confirmación. El sistema no deja guardar una cita que choque con otra.' },
+        { sel: '.ph .btn', texto: 'Página de reservas', t: 'Reservas en línea', x: 'Es la página donde los clientes reservan solos (avamultiservices.com/citas). Solo ofrece horarios libres, igual que el asistente de WhatsApp.' },
+        { sel: '.ag-google', t: 'Google Calendar', x: 'Las citas pasan solas a tu Google Calendar, y lo que tengas ocupado ahí no se le ofrece a los clientes.' },
+        { sel: '.ag-nav', t: 'Moverte por el calendario', x: '«Hoy» te regresa al día de hoy, las flechas avanzan o retroceden y con la fecha saltas a cualquier día.' },
+        { sel: '.ag-der .seg', t: 'Mes, semana, día o lista', x: 'Elige cómo ver la agenda. En el celular la más cómoda es «Lista».' },
+        { sel: '.ag-leyenda', t: 'Los colores', x: 'Cada color es un estado: solicitada, confirmada, completada o no asistió. Toca una cita para abrirla y cambiarle el estado o la hora.' },
+        { t: 'Recordatorios automáticos', x: 'No tienes que avisarle a nadie: el cliente recibe un WhatsApp el día anterior y otro una hora antes de su cita. Si dejó correo, también le llegan por correo.' }
+      ]
+    },
+    tareas: {
+      nombre: 'Pendientes', desc: 'Las tareas del equipo y cómo repartirlas.', ruta: 'tareas',
+      pasos: [
+        { sel: '.ph .btn-dark', texto: 'Nueva tarea', perm: 'tareas', t: 'Crear un pendiente', x: 'Escribe qué hay que hacer, para cuándo y a quién le toca. Puedes ligarlo a un cliente.' },
+        { sel: '.tb-tools .seg', t: 'Tres formas de verlo', x: '«Por persona» muestra una columna por cada quien, «Semana» los reparte por día y «Lista» es la más sencilla.' },
+        { sel: ['.tb-col', '.task'], t: 'Cada persona y sus pendientes', x: 'En rojo, las tareas vencidas; en ámbar, las de hoy. Arrastra una tarjeta a otra persona para pasársela, o usa «Agregar».' },
+        { sel: ['.tb-card .tick-box', '.task .tick-box'], t: 'Marcar como hecha', x: 'Cuando termines, marca la casilla y la tarea se quita. Toca la tarjeta para abrirla o editarla.' },
+        { t: 'Pendientes que llegan solos', x: 'El CRM también crea tareas por ti: cuando el asistente pasa un chat a una persona, cuando un cliente pide otro servicio o te recomienda a alguien. Revisa aquí cada mañana.' }
+      ]
+    },
+    cobros: {
+      nombre: 'Cobros', desc: 'Cobrar, registrar pagos y ver quién debe.', ruta: 'cobros', perm: 'cobros',
+      pasos: [
+        { sel: '.ph .acts', t: 'Cobrar y registrar', x: '«Nuevo cobro» crea una factura y se la manda al cliente para que pague. «Registrar pago» es para anotar un pago que ya recibiste (efectivo, Zelle, Cash App…). Con el mes eliges qué periodo ver y «Exportar» lo descarga para Excel.' },
+        { sel: '.cb-kpis', t: 'Tus números del mes', x: 'Lo cobrado y cuánto cambió contra el mes anterior, lo que te deben, lo pagado con tarjeta y cuántos pagos hubo.' },
+        { sel: '.cb-grid', t: 'Cómo te pagan', x: 'Con qué forma de pago y por qué servicio entró el dinero, para que veas qué deja más.' },
+        { sel: '.cb-facturas', t: 'Facturas por cobrar', x: 'Las facturas que ya enviaste y siguen sin pagarse, con las vencidas marcadas. El CRM le recuerda al cliente; los recordatorios esperan tu aprobación en Mensajes → Por enviar.' },
+        { sel: '.cb-list', t: 'Pagos del mes', x: 'Cada pago con su recibo. Arriba de la lista puedes filtrar por forma de pago.' },
+        { sel: '.cb-saldos', t: 'Saldos pendientes', x: 'Los casos con precio que todavía no se pagan completos. Toca uno para abrir el caso y registrar el pago.' }
+      ]
+    },
+    formularios: {
+      nombre: 'Formularios', desc: 'Formularios con tu marca para que el cliente mande sus datos.', ruta: 'formularios', perm: 'solicitudes',
+      pasos: [
+        { sel: '.ph .btn-dark', texto: 'Nuevo formulario', t: 'Crear un formulario', x: 'Empieza con una plantilla (por ejemplo, la de Taxes) y ajusta las preguntas a tu gusto.' },
+        { sel: '.ph .btn', texto: 'Respuestas', t: 'Las respuestas', x: 'Aquí ves todo lo que llenaron los clientes, con sus documentos.' },
+        { sel: '.tabs', t: 'Formularios y Contratos', x: 'En «Contratos» preparas los contratos que el cliente firma en línea.' },
+        { sel: '.fm-card:not(.fm-fijo)', t: 'Cada formulario', x: 'Tiene su enlace para copiar, cuántas respuestas llegaron (y cuántas son nuevas) y los botones para editarlo o compartirlo por WhatsApp. Con el interruptor lo apagas y deja de recibir respuestas.' },
+        { t: 'Qué pasa cuando responden', x: 'Cada respuesta llega a Solicitudes con sus documentos. Si el formulario es de un servicio, abre el caso solo, y si le faltan datos al cliente, le llega un recordatorio.' }
+      ]
+    },
+    ajustes: {
+      nombre: 'Ajustes', desc: 'Datos del negocio, horario de citas, conexiones y claves.', ruta: 'ajustes', perm: 'equipo',
+      pasos: [
+        { sel: '.card', texto: 'Datos del negocio', t: 'Datos del negocio', x: 'El teléfono, Zelle, Cash App y los enlaces que el CRM usa en los mensajes y las facturas. Cambia lo que necesites y toca «Guardar».' },
+        { sel: '.card', texto: 'Citas en línea', t: 'Horario de citas', x: 'Tu horario de atención, cuánto dura cada cita, con cuántas horas de anticipación se puede reservar y los servicios. El asistente de WhatsApp y la página de reservas solo ofrecen horas dentro de este horario.' },
+        { sel: '.card', texto: 'Enviar solos los correos', t: 'Correos', x: 'El nombre con que salen tus correos, tu firma y plantillas para escribir rápido. También decides si los correos automáticos salen solos.' },
+        { sel: '.card', texto: 'Documentos por servicio', t: 'Qué documentos pedir', x: 'La lista de documentos de cada servicio. El asistente la usa para decirle al cliente qué mandar por WhatsApp; el Seguro Social, el ITIN y los datos bancarios nunca los pide por chat.' },
+        { sel: '.waha-card', t: 'WhatsApp', x: 'Aquí ves si el WhatsApp del CRM está conectado. Si se desconecta, escanea el código con el celular del negocio.' },
+        { sel: '.card', texto: 'Google Calendar y Gmail', t: 'Google', x: 'La cuenta de Google del negocio: pasa las citas a tu calendario y envía los correos desde tu Gmail.' },
+        { sel: '.card', texto: 'Claves de integración', t: 'Claves de integración', x: 'Aquí se pegan las claves de Meta, Stripe y la IA. Se guardan cifradas y nadie puede volver a verlas. Nunca las mandes por chat ni por correo.' },
+        { sel: '.card', texto: 'Tareas automáticas', t: 'Lo que el CRM hace solo', x: 'Cada día manda recordatorios de citas, pagos y documentos; el día 1 crea los casos de contabilidad y el 1 de abril los de Franchise Tax. Con estos botones lo puedes generar a mano.' }
       ]
     }
   };
@@ -111,6 +192,12 @@
     return Object.keys(RECORRIDOS).filter(function (k) { return !RECORRIDOS[k].perm || A.puede(RECORRIDOS[k].perm); });
   }
   function rutaActual() { return (location.hash.slice(2).split('/')[0]) || ''; }
+  // ¿Está en la pantalla principal de la sección (no en el detalle de un cliente, formulario…)?
+  function enSuPantalla(R) {
+    var base = R.ruta.split('/')[0];
+    var re = R.en || (R.ruta === base ? new RegExp('^#/' + base + '/?$') : new RegExp('^#/' + R.ruta.replace(/\//g, '\\/') + '/?$|^#/' + base + '/?$'));
+    return re.test(location.hash);
+  }
   var reducido = function () { return matchMedia('(prefers-reduced-motion: reduce)').matches; };
 
   /* ---------- Motor del recorrido ---------- */
@@ -135,8 +222,7 @@
     cerrarMenu();
     var pasos = R.pasos.filter(function (p) { return !p.perm || A.puede(p.perm); });
     // Cada recorrido empieza en su pantalla
-    var ruta = R.ruta.split('/')[0];
-    if (rutaActual() !== ruta || (clave === 'clientes' && /^#\/clientes\/./.test(location.hash))) { A.ir(R.ruta); await new Promise(function (r) { setTimeout(r, 500); }); }
+    if (!enSuPantalla(R)) { A.ir(R.ruta); await new Promise(function (r) { setTimeout(r, 500); }); }
 
     var spot = el('div', { class: 'gu-spot', 'aria-hidden': 'true' });
     var tapa = el('div', { class: 'gu-tapa' });
@@ -280,7 +366,7 @@
       if (document.querySelector('.pin-wrap') || !document.getElementById('drawer').hidden || document.querySelector('.modal-bg:not([hidden]), .modal:not([hidden])')) return;
       var v = vistas();
       if (!v.general) { invitar('general', true); return; }
-      var ruta = rutaActual(), clave = ruta === 'bandeja' ? (/^#\/bandeja(\/chats)?\/?$/.test(location.hash) || location.hash === '#/bandeja' ? 'bandeja' : null) : (ruta === 'clientes' && !/^#\/clientes\/./.test(location.hash) ? 'clientes' : null);
+      var clave = Object.keys(RECORRIDOS).filter(function (k) { return k !== 'general' && enSuPantalla(RECORRIDOS[k]); })[0] || null;
       if (clave && disponibles().indexOf(clave) !== -1 && !v[clave]) invitar(clave, false);
       else if (invitacion && !invitacion.classList.contains('grande')) quitarInvitacion();
     }, 1200);
