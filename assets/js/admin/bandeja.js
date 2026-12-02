@@ -675,7 +675,7 @@
     return el('div', { class: 'bub ' + (sale ? 'out' : 'in') + (seguido ? ' seg' : '') + (m.estado === 'error' ? ' err' : '') + (adj.length ? ' con-adj' : '') }, [
       adj.length ? el('div', { class: 'adjs' }, adj.map(function (a) { return verAdjunto(c, m, a, urlDe[a.path]); })) : null,
       texto ? el('p', { text: texto }) : null,
-      el('span', { class: 'wa-meta' }, [m.automatico ? el('em', { text: 'automático' }) : null, el('span', { text: hora }), sale ? palomitas(m.estado || 'enviado') : null])
+      el('span', { class: 'wa-meta' }, [m.bot ? el('em', { class: 'wa-bot', text: 'asistente' }) : (m.automatico ? el('em', { text: 'automático' }) : null), el('span', { text: hora }), sale ? palomitas(m.estado || 'enviado') : null])
     ]);
   }
 
@@ -806,11 +806,44 @@
     });
     asig.addEventListener('change', function () { guardarConv(c, { asignado_a: asig.value || null }); });
     barra.appendChild(etapas);
+    if (c.canal === 'whatsapp') barra.appendChild(estadoBot(c));
     barra.appendChild(el('div', { class: 'chat-p-r' }, [serv, asig,
       c.cliente_id ? null : el('button', { type: 'button', class: 'btn btn-dark btn-sm', title: 'Convertir en cliente', onclick: function () { convertir(c, panel, wrap); } }, [A.icon('i-user-plus', 'icon-sm'), el('span', { text: 'Hacer cliente' })])
     ]));
     return barra;
   }
+  // Asistente virtual en este chat: encendido, en pausa (porque contestó una persona) o apagado
+  var botCfg = null;
+  function estadoBot(c) {
+    var caja = el('div', { class: 'bot-chat' });
+    async function pintar() {
+      if (!botCfg) { var r = await sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle(); botCfg = (r.data && r.data.valor) || {}; }
+      caja.innerHTML = '';
+      var pausa = c.bot_hasta && new Date(c.bot_hasta) > new Date();
+      var cliente = c.cliente_id && !c.bot_cliente;
+      var txt, cls = 'off';
+      if (!botCfg.activo) txt = 'Asistente virtual apagado para todos (Automatizaciones).';
+      else if (c.bot === 'apagado') txt = 'Asistente virtual apagado en este chat.';
+      else if (cliente) txt = 'El asistente no contesta aquí: ya es cliente.';
+      else if (pausa) { txt = 'Asistente en pausa hasta ' + new Date(c.bot_hasta).toLocaleString('es-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' porque lo atiende una persona.'; cls = 'pausa'; }
+      else { txt = 'El asistente virtual contesta este chat.'; cls = 'on'; }
+      var acciones = [];
+      if (botCfg.activo && !cliente) {
+        if (pausa && c.bot !== 'apagado') acciones.push(el('button', { type: 'button', class: 'link-btn', text: 'Reactivar ahora', onclick: async function () { if (await guardarConv(c, { bot_hasta: null })) pintar(); } }));
+        acciones.push(el('button', { type: 'button', class: 'link-btn', text: c.bot === 'apagado' ? 'Encender aquí' : 'Apagar aquí', onclick: async function () {
+          var nuevo = c.bot === 'apagado' ? 'auto' : 'apagado';
+          if (await guardarConv(c, nuevo === 'auto' ? { bot: nuevo, bot_hasta: null } : { bot: nuevo })) { A.toast(nuevo === 'auto' ? 'El asistente vuelve a contestar este chat.' : 'El asistente ya no contestará este chat.'); pintar(); }
+        } }));
+      }
+      caja.className = 'bot-chat ' + cls;
+      caja.appendChild(A.icon('i-sparkles', 'icon-sm'));
+      caja.appendChild(el('span', { text: txt }));
+      acciones.forEach(function (b) { caja.appendChild(b); });
+    }
+    pintar();
+    return caja;
+  }
+
   var ORIGEN_CANAL = { whatsapp: 'whatsapp', messenger: 'facebook', instagram: 'instagram', sms: 'otro' };
   function convertir(c, panel, wrap) {
     var ia = c.ia || {};
@@ -940,6 +973,82 @@
     ['franchise_tax', 'Aviso de Franchise Tax', 'El 1 de abril, a los clientes con LLC.', ['nombre']],
     ['seguimiento', 'Seguimiento de prospectos', 'Si un prospecto deja de escribir o alguien llena un formulario y no se vuelve cliente, te creo una tarea esos días con este mensaje listo para copiar. Si vuelve a escribir, el conteo empieza de nuevo.', ['nombre', 'servicio']]
   ];
+  /* ---------- Asistente virtual de WhatsApp ---------- */
+  async function tarjetaBot(integ) {
+    var r = await sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle();
+    var cfg = Object.assign({ activo: false, agendar: true, crear_clientes: true, estado_cita: 'confirmada', pausa_humano_horas: 24, max_dia: 25, avisarme: true, espera_seg: 9, instrucciones: '' }, (r.data && r.data.valor) || {});
+    var duena = (A.yo() || {}).rol === 'admin';
+    var listo = integ.waha;
+    function sw(k) { var i = el('input', { type: 'checkbox', 'data-k': k, disabled: !duena }); i.checked = !!cfg[k]; return i; }
+    function opcion(k, t, d) { return el('label', { class: 'bot-op' }, [el('span', { class: 'switch' }, [sw(k), el('span')]), el('span', {}, [el('b', { text: t }), el('small', { class: 'muted', text: d })])]); }
+    function sel(k, ops) { var s2 = el('select', { class: 'input sm', 'data-k': k, disabled: !duena }, ops.map(function (o) { return el('option', { value: o[0], text: o[1] }); })); s2.value = String(cfg[k]); return s2; }
+    var activo = sw('activo');
+    var instr = el('textarea', { class: 'input', 'data-k': 'instrucciones', maxlength: 2000, disabled: !duena, style: 'min-height:90px', placeholder: 'Ej.: Los sábados solo atendemos taxes. Si preguntan por ITIN, diles que traigan su pasaporte. Llámame Ana, no «la licenciada».' });
+    instr.value = cfg.instrucciones || '';
+    var card = el('div', { class: 'card bot-card', style: 'margin-top:14px' }, [
+      el('div', { class: 'card-h' }, [el('h3', { class: 't' }, [A.icon('i-sparkles', 'icon-sm'), ' Asistente virtual de WhatsApp']), el('span', { class: 'switch' }, [activo, el('span')])]),
+      el('p', { class: 'muted', text: 'Contesta solo a personas nuevas y prospectos: entiende qué necesitan, resuelve dudas generales, pide su nombre y les agenda la cita en tu Agenda con los horarios libres. Los registra en Clientes y mueve su etapa. No contesta a clientes con trámites, ni a chats que estás atendiendo tú: si escribes en un chat, se calla ahí por las horas que elijas. Si piden una persona, mandan documentos o algo se complica, te pasa la conversación con una tarea y un aviso a tu WhatsApp. Nunca da precios ni asesoría legal y dice que es un asistente virtual si se lo preguntan.' }),
+      listo ? null : el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'Necesita WhatsApp conectado con WAHA y la clave de Groq (Ajustes → Integraciones).']),
+      duena ? null : el('p', { class: 'muted', style: 'font-size:12px', text: 'Solo la administradora puede cambiar estos ajustes.' }),
+      el('div', { class: 'bot-ops' }, [
+        opcion('agendar', 'Agendar citas', 'Ofrece horarios libres y deja la cita en la Agenda (y en Google Calendar si está conectado).'),
+        opcion('crear_clientes', 'Registrar en Clientes', 'Al agendar, crea la ficha del cliente con su nombre y teléfono.'),
+        opcion('avisarme', 'Avisarme por WhatsApp', 'Te escribe a tu número cuando agenda una cita o necesita una persona.')
+      ]),
+      el('div', { class: 'bot-fila' }, [
+        el('label', {}, [el('span', { text: 'Las citas quedan' }), sel('estado_cita', [['confirmada', 'Confirmadas'], ['solicitada', 'Por confirmar']])]),
+        el('label', {}, [el('span', { text: 'Se calla si contestas tú' }), sel('pausa_humano_horas', [['4', '4 horas'], ['12', '12 horas'], ['24', '24 horas'], ['72', '3 días'], ['168', '1 semana']])]),
+        el('label', {}, [el('span', { text: 'Espera antes de contestar' }), sel('espera_seg', [['5', '5 segundos'], ['9', '9 segundos'], ['20', '20 segundos'], ['30', '30 segundos']])]),
+        el('label', {}, [el('span', { text: 'Máximo por chat al día' }), sel('max_dia', [['10', '10 mensajes'], ['25', '25 mensajes'], ['50', '50 mensajes']])])
+      ]),
+      el('label', { class: 'bot-instr' }, [el('span', { text: 'Indicaciones para el asistente (opcional)' }), instr]),
+      simuladorBot(instr)
+    ]);
+    async function guardar() {
+      var n = Object.assign({}, cfg);
+      card.querySelectorAll('[data-k]').forEach(function (i) {
+        var k = i.dataset.k;
+        n[k] = i.type === 'checkbox' ? i.checked : (/^(pausa_humano_horas|espera_seg|max_dia)$/.test(k) ? Number(i.value) : i.value);
+      });
+      var u = await sb.from('ajustes').update({ valor: n }).eq('clave', 'bot');
+      if (u.error) { A.toast('No se pudo guardar.', 'error'); return; }
+      cfg = n; botCfg = n;
+      A.toast(n.activo ? 'Asistente guardado: contesta solo.' : 'Asistente apagado.');
+    }
+    card.querySelectorAll('[data-k]').forEach(function (i) { i.addEventListener('change', guardar); });
+    return card;
+  }
+  // Conversación de prueba: no envía nada ni guarda nada
+  function simuladorBot(instr) {
+    var hist = [];
+    var lista = el('div', { class: 'bot-sim-l' }, [el('p', { class: 'muted', text: 'Escribe como si fueras un cliente nuevo para ver qué contestaría. No se envía nada ni se agenda nada.' })]);
+    var inp = el('input', { class: 'input', placeholder: 'Hola, quiero hacer mis taxes…', maxlength: 500 });
+    var env = el('button', { type: 'button', class: 'btn btn-dark btn-sm', text: 'Enviar' });
+    var reset = el('button', { type: 'button', class: 'link-btn', text: 'Empezar de nuevo', onclick: function () { hist = []; lista.innerHTML = ''; lista.appendChild(el('p', { class: 'muted', text: 'Conversación nueva.' })); } });
+    function burbujaSim(de, t, nota) {
+      lista.appendChild(el('div', { class: 'bub ' + (de === 'cliente' ? 'in' : 'out') }, [el('p', { text: t }), nota ? el('span', { class: 'wa-meta' }, [el('em', { class: 'wa-bot', text: nota })]) : null]));
+      lista.scrollTop = lista.scrollHeight;
+    }
+    var ACC = { agendar: 'agendaría la cita', reagendar: 'cambiaría la cita', cancelar_cita: 'cancelaría la cita', registrar: 'lo registraría en Clientes', humano: 'te pasaría el chat y se callaría', no_interesado: 'lo marcaría como no interesado' };
+    async function mandar() {
+      var t = inp.value.trim(); if (!t) return;
+      if (!hist.length) lista.innerHTML = '';
+      hist.push({ de: 'cliente', texto: t }); burbujaSim('cliente', t); inp.value = '';
+      env.disabled = true; env.textContent = 'Pensando…';
+      var r = await sb.functions.invoke('bot-whatsapp', { body: { tipo: 'probar', mensajes: hist, instrucciones: instr.value } });
+      env.disabled = false; env.textContent = 'Enviar';
+      var d = r.data || {};
+      if (r.error || d.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } hist.pop(); A.toast(d.error || e.error || 'No se pudo probar.', 'error'); return; }
+      var nota = ACC[d.accion] ? 'Aquí ' + ACC[d.accion] + (d.motivo && d.accion === 'humano' ? ': ' + d.motivo : '') : '';
+      if (d.respuesta) { hist.push({ de: 'bot', texto: d.respuesta }); burbujaSim('bot', d.respuesta, nota); }
+      else burbujaSim('bot', '(No contestaría nada)', nota);
+      inp.focus();
+    }
+    env.addEventListener('click', mandar);
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); mandar(); } });
+    return el('div', { class: 'bot-sim' }, [el('div', { class: 'bot-sim-h' }, [el('b', { text: 'Probar el asistente' }), reset]), lista, el('div', { class: 'bot-sim-f' }, [inp, env])]);
+  }
+
   async function auto(box) {
     var r = await sb.from('ajustes').select('valor').eq('clave', 'whatsapp').single();
     var cfg = (r.data && r.data.valor) || {};
@@ -1003,7 +1112,8 @@
       A.toast(u.error ? 'No se pudo guardar.' : 'Automatizaciones guardadas.', u.error ? 'error' : '');
       if (!u.error) cfg = n;
     }
-    box.appendChild(el('p', { class: 'muted', style: 'margin:14px 0', text: 'Tú sigues respondiendo personalmente. Esto solo prepara avisos puntuales; cada uno se puede apagar.' }));
+    box.appendChild(await tarjetaBot(integ));
+    box.appendChild(el('p', { class: 'muted', style: 'margin:14px 0', text: 'Avisos puntuales que prepara el CRM; cada uno se puede apagar.' }));
     box.appendChild(envioCard);
     box.appendChild(grid);
   }

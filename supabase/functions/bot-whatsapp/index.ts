@@ -1,0 +1,413 @@
+// Bot de WhatsApp de AVA (IA de Groq + WAHA).
+// Contesta SOLO a contactos nuevos y prospectos (nunca a clientes con trámites, ni a chats que está atendiendo una persona):
+//   entiende qué necesitan, resuelve dudas generales, pide el nombre, ofrece horarios libres y agenda la cita,
+//   registra a la persona en Clientes y mueve su etapa (chat y Pipeline I). Si pide una persona, manda documentos,
+//   reclama o pregunta algo que no sabe, se calla en ese chat y te avisa (tarea + WhatsApp a tu número).
+// - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
+//   Espera unos segundos por si la persona manda varios mensajes seguidos y contesta una sola vez.
+// - Desde el panel (permiso «mensajes»): { tipo: 'probar', mensajes: [{ de: 'cliente'|'bot', texto }] } simula la respuesta sin enviar nada.
+import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
+
+const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
+const MODELOS = [Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+const ZONA = 'America/Chicago';
+const MARCA = '🤖 *Asistente AVA*';
+const SERVICIOS: Record<string, string> = { taxes: 'Taxes', credito: 'Reparación de crédito', llc: 'Formación de LLC', inmigracion: 'Documentos migratorios', notaria: 'Notaría', contabilidad: 'Contabilidad', plan_irs: 'Plan de pago con el IRS', franchise_tax: 'Franchise Tax de Texas', otro: 'Otro' };
+const ACCIONES = ['ninguna', 'agendar', 'reagendar', 'cancelar_cita', 'registrar', 'humano', 'no_interesado'];
+const OBJECIONES = ['yo_te_aviso', 'tercero', 'dinero', 'otras_propuestas', 'no_califica', 'otra'];
+
+function cors(req: Request) {
+  const origin = req.headers.get('Origin') || '';
+  return { 'Access-Control-Allow-Origin': ORIGENES.includes(origin) ? origin : ORIGENES[0], 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Vary': 'Origin' };
+}
+const json = (req: Request, status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { ...cors(req), 'Content-Type': 'application/json' } });
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const log = (tipo: string, ok: boolean, detalle?: string) => db.from('integraciones_eventos').insert({ fuente: 'bot', tipo, ok, detalle: detalle ? detalle.slice(0, 1000) : null });
+
+let K: Record<string, string> = {};
+async function cargarClaves() {
+  const { data } = await db.rpc('claves_integracion');
+  const v = (data || {}) as Record<string, string>;
+  const g = (x: string) => Deno.env.get(x) || v[x] || '';
+  let url = g('WAHA_URL').replace(/\/+$/, '');
+  if (url && !/^https?:\/\//.test(url)) url = 'https://' + url;
+  K = { WAHA_URL: url, WAHA_API_KEY: g('WAHA_API_KEY'), WAHA_SESSION: g('WAHA_SESSION') || 'default', GROQ: g('GROQ_API_KEY') };
+}
+async function waha(path: string, body: unknown) {
+  return fetch(K.WAHA_URL + path, { method: 'POST', headers: { 'X-Api-Key': K.WAHA_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+}
+const chatId = (contacto: string) => contacto.includes('@') ? contacto : (contacto.length === 10 ? '1' + contacto : contacto) + '@c.us';
+
+/* ---------- Fechas en hora de Dallas ---------- */
+const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function partes(d: Date) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: ZONA, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' })
+    .formatToParts(d).map((x) => [x.type, x.value]));
+  const h = Number(p.hour) % 24;
+  const fecha = `${p.year}-${p.month}-${p.day}`;
+  const dow = new Date(fecha + 'T12:00:00Z').getUTCDay();
+  return { fecha, hhmm: String(h).padStart(2, '0') + ':' + p.minute, h, m: Number(p.minute), dow, dia: Number(p.day), mes: Number(p.month) - 1 };
+}
+function horaBonita(h: number, m: number, en = false) {
+  const x = h % 12 || 12;
+  return x + (m ? ':' + String(m).padStart(2, '0') : '') + (en ? (h < 12 ? ' AM' : ' PM') : (h < 12 ? ' a. m.' : ' p. m.'));
+}
+function cuandoTexto(iso: string, en = false) {
+  const p = partes(new Date(iso));
+  if (en) return new Date(iso).toLocaleDateString('en-US', { timeZone: ZONA, weekday: 'long', month: 'long', day: 'numeric' }) + ' at ' + horaBonita(p.h, p.m, true);
+  return `${DIAS[p.dow]} ${p.dia} de ${MESES[p.mes]} a las ${horaBonita(p.h, p.m)}`;
+}
+// «2026-12-02T09:00» en hora de Dallas → instante
+function deLocal(v: string) {
+  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})/.exec(String(v || ''));
+  if (!m) return null;
+  const guess = new Date(`${m[1]}T${m[2]}:${m[3]}:00Z`);
+  const p = partes(guess);
+  const local = new Date(`${p.fecha}T${p.hhmm}:00Z`);
+  return new Date(guess.getTime() + (guess.getTime() - local.getTime()));
+}
+
+/* ---------- Configuración y contexto del negocio ---------- */
+type Cfg = Record<string, any>;
+async function config() {
+  const { data } = await db.from('ajustes').select('clave,valor').in('clave', ['bot', 'citas', 'checklists', 'negocio']);
+  const o: Record<string, any> = {};
+  (data || []).forEach((x) => { o[x.clave] = x.valor || {}; });
+  return o as { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg };
+}
+async function horariosLibres(dias = 7) {
+  const { data } = await db.rpc('bot_horarios', { p_dias: dias, p_max: 400 });
+  return ((data || []) as { inicio: string }[]).map((x) => new Date(x.inicio).toISOString());
+}
+function horariosTexto(libres: string[]) {
+  const porDia: Record<string, string[]> = {};
+  libres.forEach((iso) => { const p = partes(new Date(iso)); (porDia[p.fecha] = porDia[p.fecha] || []).push(`${p.hhmm} (${horaBonita(p.h, p.m)})`); });
+  const L = Object.keys(porDia).slice(0, 5).map((f) => {
+    const d = new Date(f + 'T12:00:00Z');
+    return `${f} (${DIAS[d.getUTCDay()]} ${d.getUTCDate()} de ${MESES[d.getUTCMonth()]}): ${porDia[f].join(', ')}`;
+  });
+  return L.length ? L.join('\n') : '(no hay horarios libres en los próximos días)';
+}
+function horarioAtencion(h: Record<string, string[]> = {}) {
+  const N = ['', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  return Object.keys(h).sort().map((k) => `${N[Number(k)]} ${h[k][0]}–${h[k][1]}`).join('; ') || 'lunes a viernes';
+}
+
+function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }) {
+  const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).join('; ')}`).join('\n');
+  const tel = cfg.negocio?.telefono || '(786) 816-2430';
+  return `Eres el asistente virtual de AVA Multiservices en WhatsApp. AVA es una oficina hispana en Dallas, Texas, que atiende en persona y en línea en todo EE. UU. La dueña es Ana Vargas.
+Servicios: documentos migratorios (prepara y revisa formularios de USCIS; NO son abogados y no dan asesoría legal), taxes (personales, familiares, self-employed y 1099, ITIN, envío electrónico), formación de LLC en Texas (Certificate of Formation, EIN, Operating Agreement), notaría pública (poderes, affidavits, permisos de viaje), reparación de crédito (análisis de reportes, disputas de errores ante los burós, plan de crédito; los resultados varían y no se garantiza nada), contabilidad mensual, planes de pago con el IRS y Franchise Tax de Texas.
+Horario de atención (hora de Texas): ${horarioAtencion(cfg.citas?.horario)}. Cada cita dura ${cfg.citas?.duracion || 30} minutos. Teléfono/WhatsApp: ${tel}. También pueden reservar en avamultiservices.com/citas.
+Documentos que suelen pedirse por servicio:
+${docs}
+${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
+TU TRABAJO: atender a personas nuevas o prospectos. Entiende qué necesitan, responde dudas generales, y llévalos a agendar una cita (consulta) con AVA.
+Pasos naturales: saluda (solo la primera vez), pregunta qué servicio necesita si no lo dijo, pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de la lista HORARIOS LIBRES) y, cuando elija uno, agéndalo.
+
+REGLAS:
+- Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido y profesional, como mucho 1 emoji, sin firmar.
+- Si te preguntan si eres un robot o una persona, di con honestidad que eres el asistente virtual de AVA y que una persona del equipo puede atenderle si lo prefiere.
+- NO inventes precios, plazos, requisitos ni direcciones. Si preguntan el precio: depende de su caso; en la cita se revisa y se le da el precio exacto.
+- NO des asesoría legal ni migratoria, ni garantices resultados (sobre todo en crédito e inmigración).
+- NUNCA pidas ni aceptes por chat números de Seguro Social, ITIN, tarjetas o cuentas. Si los manda, dile amablemente que no los comparta por aquí y que se ven en la cita.
+- Solo ofrece horarios que estén en HORARIOS LIBRES y escríbelos en formato amable (ej.: «miércoles 2 de diciembre a las 9:00 a. m.»). Nunca agendes un horario que no esté en la lista. Cada horario aparece como «HH:MM (hora amable)»: en el mensaje usa la hora amable (ej.: «2:00 p. m.», nunca «14:00 p. m.»).
+- Para agendar necesitas al menos su nombre (y de preferencia el apellido) y el horario elegido. Si el cliente acepta un horario pero falta el nombre, pídelo primero (accion "ninguna").
+- Si ya tiene una cita (ver CITAS DEL CONTACTO) y quiere cambiarla, usa "reagendar"; si quiere cancelarla, "cancelar_cita".
+- Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
+- Usa "no_interesado" si dice claramente que ya no le interesa; despídete con amabilidad en "respuesta" (nunca la dejes vacía en ese caso).
+- Si dice que lo pensará o que luego avisa («yo te aviso», «lo consulto»), contesta corto y amable dejando la puerta abierta (accion "ninguna", objecion no aplica).
+- Si el último mensaje solo agradece o confirma («gracias», «ok», 👍) y no hace falta decir nada más, deja "respuesta" vacía.
+
+Responde SOLO con un objeto JSON con estas claves:
+- "respuesta": el mensaje que se le enviará ahora (o "" si no hace falta). Si la accion es "agendar" o "reagendar", NO repitas la fecha ni la hora: el sistema antepone la confirmación; escribe solo lo que sigue (por ejemplo, qué documentos traer o que le llegará un recordatorio).
+- "accion": una de ${JSON.stringify(ACCIONES)}.
+- "cita_inicio": si accion es agendar o reagendar, el horario elegido EXACTAMENTE como aparece en la lista, en formato "AAAA-MM-DDTHH:MM" (hora de Texas); si no, null.
+- "cita_id": si accion es reagendar o cancelar_cita, el id de su cita (de CITAS DEL CONTACTO); si no, null.
+- "nombre": nombre de pila del cliente si lo dijo, o null. "apellidos": sus apellidos si los dijo, o null. "email": su correo si lo escribió, o null.
+- "servicio": uno de ${JSON.stringify(Object.keys(SERVICIOS))} o null.
+- "interes": "alto" (quiere avanzar o agendar), "medio" (pide información), "bajo" (saludo sin interés claro) o "ninguno".
+- "objecion": si accion es no_interesado, una de ${JSON.stringify(OBJECIONES)}; si no, null.
+- "motivo": frase corta para el equipo explicando la accion (sobre todo si es "humano").`;
+}
+
+function ocultar(t: string) {
+  return t.replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/g, (m) => (m.replace(/\D/g, '').length === 9 ? '[número oculto]' : m)).replace(/\b(?:\d[ -]?){12,19}\b/g, '[número oculto]');
+}
+const txt = (v: unknown, max: number) => typeof v === 'string' && v.trim() && !/^null$/i.test(v.trim()) ? v.trim().slice(0, max) : null;
+
+type Msg = { direccion: string; texto: string; created_at?: string; adjuntos?: Record<string, any>[]; bot?: boolean; automatico?: boolean };
+async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<string, any>, lista: Msg[], citas: Record<string, any>[], libres: string[]) {
+  const ahora = partes(new Date());
+  const voz = (m: Msg) => (m.adjuntos || []).map((a) => a.transcripcion ? ` (nota de voz: «${a.transcripcion}»)` : '').join('');
+  const charla = lista.map((m) => (m.direccion === 'entrante' ? 'Cliente: ' : (m.bot ? 'Asistente: ' : 'AVA: ')) + ocultar(String(m.texto || '') + voz(m)).slice(0, 1500)).join('\n');
+  const contexto = [
+    `Ahora en Texas: ${DIAS[ahora.dow]} ${ahora.dia} de ${MESES[ahora.mes]} de ${ahora.fecha.slice(0, 4)}, ${horaBonita(ahora.h, ahora.m)}.`,
+    `Nombre en WhatsApp: ${conv.nombre || 'desconocido'}. Servicio de interés anotado: ${conv.servicio ? SERVICIOS[conv.servicio] || conv.servicio : 'ninguno'}.`,
+    'CITAS DEL CONTACTO: ' + (citas.length ? citas.map((c) => `[id ${c.id}] ${cuandoTexto(c.inicio)} · ${c.servicio || ''} · ${c.estado}`).join(' | ') : 'ninguna'),
+    'HORARIOS LIBRES (hora de Texas):\n' + horariosTexto(libres),
+    '', 'Conversación (la más reciente al final):', charla
+  ].join('\n');
+  let ultimo = '';
+  for (const modelo of MODELOS) {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + K.GROQ, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: modelo, temperature: 0.35, max_tokens: 700, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sistema(cfg) }, { role: 'user', content: contexto }] }),
+      signal: AbortSignal.timeout(40000)
+    });
+    const res = await r.json().catch(() => ({}));
+    if (r.status === 429) { ultimo = 'La IA gratuita llegó a su límite por ahora.'; continue; }   // cada modelo tiene su propio límite
+    if (r.status === 401) throw new Error('La clave de Groq no es válida.');
+    if (!r.ok) {
+      const m = res.error?.message || 'Error de la IA';
+      if (r.status === 400 || r.status === 404) { ultimo = ultimo || m; continue; }   // modelo no disponible: se prueba el siguiente
+      throw new Error(m);
+    }
+    try {
+      const j = JSON.parse(res.choices?.[0]?.message?.content || '{}');
+      const s = String(j.servicio || '');
+      return {
+        respuesta: txt(j.respuesta, 1200) || '',
+        accion: ACCIONES.includes(j.accion) ? j.accion as string : 'ninguna',
+        cita_inicio: txt(j.cita_inicio, 30), cita_id: txt(j.cita_id, 60),
+        nombre: txt(j.nombre, 80), apellidos: txt(j.apellidos, 100), email: txt(j.email, 200) && /@/.test(j.email) ? txt(j.email, 200) : null,
+        servicio: SERVICIOS[s] ? s : null, interes: ['alto', 'medio', 'bajo', 'ninguno'].includes(j.interes) ? j.interes as string : 'medio',
+        objecion: OBJECIONES.includes(j.objecion) ? j.objecion as string : null, motivo: txt(j.motivo, 200)
+      };
+    } catch (_) { ultimo = 'Respuesta no válida de la IA'; }
+  }
+  throw new Error(ultimo || 'La IA no respondió');
+}
+const esIngles = (lista: Msg[]) => {
+  const t = lista.filter((m) => m.direccion === 'entrante').slice(-3).map((m) => m.texto).join(' ').toLowerCase();
+  return /\b(hi|hello|appointment|please|thanks|thank you|need|want|how much)\b/.test(t) && !/\b(hola|gracias|quiero|necesito|cita|por favor)\b/.test(t);
+};
+
+/* ---------- ¿Le toca al bot contestar? ---------- */
+async function elegible(conv: Record<string, any>, cfg: Cfg) {
+  if (!cfg.activo) return 'bot apagado';
+  if (conv.canal !== 'whatsapp') return 'otro canal';
+  if (conv.bot === 'apagado') return 'apagado en este chat';
+  if (conv.bot_hasta && new Date(conv.bot_hasta).getTime() > Date.now()) return 'lo atiende una persona';
+  if (conv.cliente_id && !conv.bot_cliente) return 'ya es cliente';
+  const tel = /^\d{7,15}$/.test(conv.contacto) ? conv.contacto.slice(-10) : null;
+  let q = db.from('oportunidades').select('pipeline,etapa,estado,telefono,conversacion_id').limit(30);
+  q = tel ? q.or(`conversacion_id.eq.${conv.id},telefono.ilike.*${tel}`) : q.eq('conversacion_id', conv.id);
+  const { data: ops } = await q;
+  for (const o of ops || []) {
+    if (o.pipeline === 'credito' && o.estado === 'abierta') return 'cliente de crédito';
+    if (o.pipeline === 'venta' && (o.estado === 'ganada' || ['pago', 'contrato', 'cerrado'].includes(o.etapa))) return 'ya está cerrando';
+  }
+  if (conv.cliente_id) {
+    const { count } = await db.from('casos').select('id', { count: 'exact', head: true }).eq('cliente_id', conv.cliente_id);
+    if (count) return 'ya tiene un caso';
+  }
+  const { count: hoy } = await db.from('mensajes_chat').select('id', { count: 'exact', head: true }).eq('conversacion_id', conv.id).eq('bot', true)
+    .gte('created_at', new Date(Date.now() - 864e5).toISOString());
+  if ((hoy || 0) >= Number(cfg.max_dia || 25)) return 'llegó al máximo de respuestas del día';
+  return null;
+}
+
+/* ---------- Enviar como lo haría una persona ---------- */
+async function enviar(conv: Record<string, any>, texto: string) {
+  const id = chatId(conv.contacto), session = K.WAHA_SESSION;
+  await waha('/api/sendSeen', { session, chatId: id }).catch(() => null);
+  await pausa(800 + Math.random() * 1200);
+  await waha('/api/startTyping', { session, chatId: id }).catch(() => null);
+  await pausa(Math.min(9000, 1800 + texto.length * 35));
+  await waha('/api/stopTyping', { session, chatId: id }).catch(() => null);
+  // Se guarda antes de enviar para que el eco de WhatsApp lo reconozca y no lo duplique
+  const { data: fila } = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: 'saliente', texto: texto.slice(0, 4000), automatico: true, bot: true, estado: 'enviado' }).select('id').single();
+  const r = await waha('/api/sendText', { session, chatId: id, text: texto });
+  if (!r.ok) { if (fila) await db.from('mensajes_chat').update({ estado: 'error' }).eq('id', fila.id); throw new Error('WAHA respondió ' + r.status); }
+  const j = await r.json().catch(() => ({}));
+  const ext = j.id?._serialized || j.id || null;
+  if (fila && ext) await db.from('mensajes_chat').update({ externo_id: String(ext) }).eq('id', fila.id).is('externo_id', null);
+  await db.from('conversaciones').update({ ultimo_texto: texto.slice(0, 200), ultimo_at: new Date().toISOString() }).eq('id', conv.id);
+}
+async function avisarme(texto: string) {
+  try {
+    const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'asistente').maybeSingle();
+    let destino = String(aj?.valor?.whatsapp || '').replace(/\D/g, '');
+    if (!destino) {
+      const s = await fetch(K.WAHA_URL + '/api/sessions/' + K.WAHA_SESSION, { headers: { 'X-Api-Key': K.WAHA_API_KEY }, signal: AbortSignal.timeout(15000) }).then((r) => r.json()).catch(() => ({}));
+      destino = String(s?.me?.id || '').split('@')[0].replace(/\D/g, '');
+    }
+    if (!destino) return;
+    if (destino.length === 10) destino = '1' + destino;
+    await waha('/api/sendText', { session: K.WAHA_SESSION, chatId: destino + '@c.us', text: MARCA + '\n' + texto });
+  } catch (_) { /* el aviso no es indispensable */ }
+}
+async function tarea(conv: Record<string, any>, titulo: string, detalle: string) {
+  const { data: ya } = await db.from('tareas').select('id').eq('titulo', titulo.slice(0, 200)).eq('hecha', false).limit(1);
+  if (ya?.length) return;
+  let quien = conv.asignado_a;
+  if (!quien) { const { data: d } = await db.from('admins').select('user_id').eq('rol', 'admin').eq('activo', true).order('created_at').limit(1).maybeSingle(); quien = d?.user_id || null; }
+  const hoy = new Date().toLocaleDateString('en-CA', { timeZone: ZONA });
+  await db.from('tareas').insert({ titulo: titulo.slice(0, 200), detalle: detalle.slice(0, 2000), fecha: hoy, asignada_a: quien, cliente_id: conv.cliente_id || null, enlace: 'bandeja/chats' });
+}
+
+/* ---------- Atender un mensaje ---------- */
+async function citasDe(conv: Record<string, any>) {
+  if (!/^\d{7,15}$/.test(conv.contacto)) return [];
+  const { data } = await db.from('citas').select('id,inicio,servicio,estado,telefono').in('estado', ['solicitada', 'confirmada']).gte('inicio', new Date().toISOString())
+    .ilike('telefono', '%' + conv.contacto.slice(-10)).order('inicio').limit(5);
+  return data || [];
+}
+async function atender(convId: string, mensajeId: string) {
+  const cfg = await config();
+  await pausa(Math.max(3, Math.min(30, Number(cfg.bot.espera_seg || 9))) * 1000);   // por si manda varios mensajes seguidos
+  const { data: conv } = await db.from('conversaciones').select('*').eq('id', convId).maybeSingle();
+  if (!conv) return;
+  const motivo = await elegible(conv, cfg.bot);
+  if (motivo) return;
+  // Solo contesta el último mensaje; y si alguien ya contestó después, no se mete
+  const { data: ult } = await db.from('mensajes_chat').select('id,direccion,adjuntos,created_at').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(1);
+  if (!ult?.length || ult[0].direccion !== 'entrante' || ult[0].id !== mensajeId) return;
+  // Candado: una respuesta a la vez por chat
+  const hace = new Date(Date.now() - 25e3).toISOString();
+  const { data: lock } = await db.from('conversaciones').update({ bot_resp_at: new Date().toISOString() }).eq('id', convId)
+    .or(`bot_resp_at.is.null,bot_resp_at.lt.${hace}`).select('id');
+  if (!lock?.length) return;
+  // Si mandó una nota de voz, se espera a que la IA la transcriba
+  for (let i = 0; i < 4; i++) {
+    const adj = (ult[0].adjuntos || []) as Record<string, any>[];
+    if (!adj.some((a) => /^audio\//.test(a.tipo || '') && typeof a.transcripcion !== 'string' && !a.transcripcion_error)) break;
+    await pausa(4000);
+    const { data: m } = await db.from('mensajes_chat').select('adjuntos').eq('id', mensajeId).maybeSingle();
+    ult[0].adjuntos = m?.adjuntos || [];
+  }
+  const { data: ms } = await db.from('mensajes_chat').select('direccion,texto,created_at,adjuntos,bot,automatico').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(30);
+  const lista = ((ms || []) as Msg[]).reverse();
+  const [citas, libres] = await Promise.all([citasDe(conv), cfg.bot.agendar === false ? Promise.resolve([] as string[]) : horariosLibres(7)]);
+  let ia;
+  try { ia = await pensar(cfg, conv, lista, citas, libres); }
+  catch (e) {   // límite por minuto de la IA gratuita: se reintenta una vez
+    if (!/límite/.test((e as Error).message)) throw e;
+    await pausa(20000);
+    ia = await pensar(cfg, conv, lista, citas, libres);
+  }
+  const en = esIngles(lista);
+  let respuesta = ia.respuesta;
+  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : '¡Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. 🙌';
+  const nombreCompleto = [ia.nombre, ia.apellidos].filter(Boolean).join(' ') || null;
+
+  // Datos que dio: nombre, correo y servicio quedan en el chat y en su tarjeta del pipeline
+  const cambios: Record<string, unknown> = {};
+  if (nombreCompleto && (!conv.nombre || /^\+?\d[\d\s-]+$/.test(conv.nombre))) cambios.nombre = nombreCompleto.slice(0, 120);
+  if (ia.servicio && ia.servicio !== 'otro' && !conv.servicio) cambios.servicio = ia.servicio;
+  if (conv.etapa === 'nuevo' && (ia.interes === 'alto' || ia.interes === 'medio') && ia.accion !== 'no_interesado') cambios.etapa = 'interesado';
+  if (Object.keys(cambios).length) { await db.from('conversaciones').update(cambios).eq('id', convId); Object.assign(conv, cambios); }
+  if (nombreCompleto || ia.email) {
+    const op: Record<string, unknown> = {};
+    if (nombreCompleto) op.nombre = nombreCompleto.slice(0, 120);
+    if (ia.email) op.email = ia.email;
+    await db.from('oportunidades').update(op).eq('conversacion_id', convId).eq('estado', 'abierta');
+  }
+
+  const servLabel = SERVICIOS[ia.servicio || conv.servicio || ''] || null;
+  let aviso = '';
+  if ((ia.accion === 'agendar' || ia.accion === 'reagendar') && cfg.bot.agendar !== false) {
+    const inicio = ia.cita_inicio ? deLocal(ia.cita_inicio) : null;
+    const valido = inicio && libres.includes(inicio.toISOString());
+    const cambia = ia.accion === 'reagendar' ? citas.find((c) => c.id === ia.cita_id) || citas[0] : null;
+    if (!valido) {
+      respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join(en ? '; ' : '; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?');
+    } else {
+      const { data: r, error } = await db.rpc('bot_agendar', { p_conv: convId, p_inicio: inicio!.toISOString(), p_nombre: ia.nombre || conv.nombre || null, p_apellidos: ia.apellidos,
+        p_email: ia.email, p_servicio: servLabel, p_notas: ia.motivo, p_crear_cliente: cfg.bot.crear_clientes !== false, p_cancelar: cambia?.id || null });
+      if (error) {
+        respuesta = /ocupado/.test(error.message)
+          ? (en ? 'That time was just taken. These are open: ' : 'Ese horario se acaba de ocupar. Tengo libres: ') + libres.filter((x) => x !== inicio!.toISOString()).slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?')
+          : (en ? 'I could not book it right now; a person from our team will write to you shortly to confirm. 🙏' : 'No pude agendarla en este momento; una persona del equipo te escribe enseguida para confirmarla. 🙏');
+        if (!/ocupado/.test(error.message)) { ia.accion = 'humano'; ia.motivo = 'No se pudo agendar: ' + error.message; }
+        else ia.accion = 'ninguna';
+      } else {
+        const nombre = (ia.nombre || conv.nombre || '').split(' ')[0];
+        const conf = en ? `✅ ${cambia ? 'Changed! ' : 'Done! '}${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio!.toISOString(), true)} (Texas time).`
+          : `✅ ¡Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó ${cambia ? 'cambiada para el' : 'para el'} ${cuandoTexto(inicio!.toISOString())} (hora de Texas).`;
+        respuesta = conf + (respuesta ? '\n\n' + respuesta : '');
+        aviso = `Nueva cita por WhatsApp${cambia ? ' (cambiada)' : ''}: ${nombreCompleto || conv.nombre || conv.contacto} · ${cuandoTexto(inicio!.toISOString())}${servLabel ? ' · ' + servLabel : ''}.`;
+        await log('cita', true, aviso);
+      }
+    }
+  } else if (ia.accion === 'cancelar_cita') {
+    const c = citas.find((x) => x.id === ia.cita_id) || (citas.length === 1 ? citas[0] : null);
+    if (c) {
+      await db.from('citas').update({ estado: 'cancelada', notas: 'Cancelada por el cliente desde WhatsApp.' }).eq('id', c.id);
+      aviso = `Cita cancelada por WhatsApp: ${conv.nombre || conv.contacto} · ${cuandoTexto(c.inicio)}.`;
+      await log('cita_cancelada', true, aviso);
+    }
+  } else if (ia.accion === 'registrar' && cfg.bot.crear_clientes !== false && (ia.nombre || conv.nombre)) {
+    await db.rpc('bot_registrar', { p_conv: convId, p_nombre: ia.nombre || conv.nombre, p_apellidos: ia.apellidos, p_email: ia.email });
+  } else if (ia.accion === 'no_interesado') {
+    await db.rpc('bot_no_interesado', { p_conv: convId, p_objecion: ia.objecion || 'otra' });
+    await log('no_interesado', true, (conv.nombre || conv.contacto) + ': ' + (ia.motivo || 'dijo que no le interesa'));
+  }
+  if (ia.accion === 'humano') {
+    // Se calla en este chat y te avisa
+    const horas = Number(cfg.bot.pausa_humano_horas || 24);
+    await db.from('conversaciones').update({ bot_hasta: new Date(Date.now() + horas * 3600e3).toISOString() }).eq('id', convId);
+    const quien = nombreCompleto || conv.nombre || conv.contacto;
+    await tarea(conv, 'Responder por WhatsApp a ' + quien, 'El asistente virtual pasó la conversación a una persona: ' + (ia.motivo || 'necesita atención') + '. Abre Mensajes para contestarle.');
+    aviso = `${quien} necesita una persona: ${ia.motivo || 'revisa el chat'}. Abre Mensajes en el CRM.`;
+    await log('humano', true, aviso);
+  }
+  if (respuesta) await enviar(conv, respuesta);
+  if (aviso && cfg.bot.avisarme !== false) await avisarme(aviso);
+}
+
+/* ---------- Probar sin enviar nada ---------- */
+async function probar(b: Record<string, any>): Promise<Record<string, unknown>> {
+  const cfg = await config();
+  if (b.instrucciones !== undefined) cfg.bot.instrucciones = String(b.instrucciones || '').slice(0, 2000);
+  const lista: Msg[] = ((b.mensajes || []) as { de: string; texto: string }[]).slice(-30).map((m) => ({ direccion: m.de === 'cliente' ? 'entrante' : 'saliente', bot: m.de !== 'cliente', texto: String(m.texto || '').slice(0, 1500) }));
+  if (!lista.length || lista[lista.length - 1].direccion !== 'entrante') return ({ error: 'Escribe un mensaje como cliente.' });
+  const libres = cfg.bot.agendar === false ? [] : await horariosLibres(7);
+  const ia = await pensar(cfg, { nombre: b.nombre || null, servicio: null }, lista, [], libres);
+  const en = esIngles(lista);
+  let respuesta = ia.respuesta;
+  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : '¡Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. 🙌';
+  if (ia.accion === 'agendar' || ia.accion === 'reagendar') {
+    const inicio = ia.cita_inicio ? deLocal(ia.cita_inicio) : null;
+    if (inicio && libres.includes(inicio.toISOString())) {
+      const nombre = (ia.nombre || '').split(' ')[0];
+      respuesta = (en ? `✅ Done! ${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio.toISOString(), true)} (Texas time).` : `✅ ¡Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó para el ${cuandoTexto(inicio.toISOString())} (hora de Texas).`) + (respuesta ? '\n\n' + respuesta : '');
+    } else respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + '.';
+  }
+  return ({ respuesta, accion: ia.accion, motivo: ia.motivo, datos: { nombre: ia.nombre, apellidos: ia.apellidos, email: ia.email, servicio: ia.servicio, interes: ia.interes }, cita: ia.cita_inicio });
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors(req) });
+  if (req.method !== 'POST') return json(req, 405, { error: 'Método no permitido' });
+  let b: Record<string, any> = {};
+  try { b = await req.json(); } catch (_) { /* */ }
+  await cargarClaves();
+
+  const dado = req.headers.get('x-cron-secret');
+  if (dado && dado === (await db.rpc('cron_secreto')).data) {
+    if (!K.GROQ || !K.WAHA_URL || !K.WAHA_API_KEY) return json(req, 200, { ok: false, motivo: 'Faltan claves (Groq o WAHA)' });
+    if (b.tipo === 'probar') { try { return json(req, 200, await probar(b)); } catch (e) { return json(req, 200, { error: (e as Error).message }); } }
+    if (b.tipo !== 'mensaje') return json(req, 400, { error: 'Acción no válida' });
+    const trabajo = atender(String(b.conversacion_id || ''), String(b.mensaje_id || '')).catch(async (e) => { await log('error', false, (e as Error).message); });
+    // @ts-ignore EdgeRuntime existe en Supabase
+    if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(trabajo); else await trabajo;
+    return json(req, 202, { ok: true });
+  }
+
+  // Panel: probar el bot sin enviar nada
+  const comoUsuario = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, { global: { headers: { Authorization: req.headers.get('Authorization') || '' } }, auth: { persistSession: false } });
+  const [{ data: u }, { data: puede }] = await Promise.all([comoUsuario.auth.getUser(), comoUsuario.rpc('puede', { modulo: 'mensajes' })]);
+  if (!u?.user) return json(req, 401, { error: 'Inicia sesión' });
+  if (!puede) return json(req, 403, { error: 'Sin permiso' });
+  if (!K.GROQ) return json(req, 200, { error: 'Falta la clave de Groq (Ajustes → Claves de integración).' });
+  try {
+    if (b.tipo === 'probar') return json(req, 200, await probar(b));
+    return json(req, 400, { error: 'Acción no válida' });
+  } catch (e) {
+    return json(req, 200, { error: (e as Error).message });
+  }
+});
