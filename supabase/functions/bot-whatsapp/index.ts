@@ -4,8 +4,8 @@
 //   registra a la persona en Clientes y mueve su etapa (chat y Pipeline I). Si pide una persona, manda documentos,
 //   reclama o pregunta algo que no sabe, se calla en ese chat y te avisa (tarea + WhatsApp a tu número).
 // - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
-//   No contesta al instante: programa su turno como lo haría una persona (la primera vez 1–3 min, después 30 s–1,5 min,
-//   fuera de horario 2–5 min) y si la persona sigue escribiendo, espera a que termine y contesta una sola vez.
+//   No contesta al instante: programa su turno como lo haría una persona (la primera vez 30 s–1 min, después 20–45 s,
+//   con la conversación activa 8–20 s, fuera de horario 1–2,5 min) y si la persona sigue escribiendo, espera a que termine y contesta una sola vez.
 // - Cron cada minuto { tipo: 'turnos' }: contesta los chats cuyo turno ya llegó.
 // - Desde el panel (permiso «mensajes»): { tipo: 'probar', mensajes: [{ de: 'cliente'|'bot', texto }] } simula la respuesta sin enviar nada.
 // - Memoria: usa lo que se recuerda de cada persona (conversaciones.memoria, lo escribe ia-mensajes) y lo que aprendió del equipo
@@ -263,11 +263,11 @@ async function enviar(conv: Record<string, any>, texto: string) {
 }
 async function enviarUno(conv: Record<string, any>, texto: string, primero: boolean) {
   const id = chatId(conv.contacto), session = K.WAHA_SESSION;
-  if (primero) { await waha('/api/sendSeen', { session, chatId: id }).catch(() => null); await pausa(1500 + Math.random() * 2500); }
+  if (primero) { await waha('/api/sendSeen', { session, chatId: id }).catch(() => null); await pausa(1000 + Math.random() * 1500); }
   else await pausa(1200 + Math.random() * 1800);
   await waha('/api/startTyping', { session, chatId: id }).catch(() => null);
-  // «escribiendo…» según lo largo del mensaje (unos 45 ms por letra, con un poco de variación)
-  await pausa(Math.min(16000, 2000 + texto.length * (38 + Math.random() * 14)));
+  // «escribiendo…» según lo largo del mensaje (unos 30 ms por letra, máx. 9 s, con un poco de variación)
+  await pausa(Math.min(9000, 1500 + texto.length * (25 + Math.random() * 10)));
   await waha('/api/stopTyping', { session, chatId: id }).catch(() => null);
   // Se guarda antes de enviar para que el eco de WhatsApp lo reconozca y no lo duplique
   const { data: fila } = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: 'saliente', texto: texto.slice(0, 4000), automatico: true, bot: true, estado: 'enviado' }).select('id').single();
@@ -317,12 +317,17 @@ async function programar(convId: string, mensajeId: string) {
   let seg: number;
   if (cfg.bot.ritmo === 'rapido') seg = azar(10, 25);
   else {
-    const { count } = await db.from('mensajes_chat').select('id', { count: 'exact', head: true }).eq('conversacion_id', convId).eq('direccion', 'saliente');
-    seg = !enHorario() ? azar(120, 300) : count ? azar(30, 90) : azar(60, 180);
+    const { data: ultSal } = await db.from('mensajes_chat').select('created_at').eq('conversacion_id', convId).eq('direccion', 'saliente')
+      .order('created_at', { ascending: false }).limit(1);
+    const hace = ultSal?.length ? (Date.now() - new Date(ultSal[0].created_at).getTime()) / 1000 : Infinity;
+    // Conversación activa (contestamos hace menos de 15 min): responde rápido, como quien está pendiente del chat
+    if (hace < 900) seg = azar(8, 20);
+    else if (!enHorario()) seg = azar(60, 150);
+    else seg = ultSal?.length ? azar(20, 45) : azar(30, 75);
   }
   let cuando = Date.now() + seg * 1000;
   // Si ya tenía turno (sigue escribiendo), se respeta y solo se corre un poco para que termine
-  if (conv.bot_turno_at) cuando = Math.max(new Date(conv.bot_turno_at).getTime(), Date.now() + azar(20, 40) * 1000);
+  if (conv.bot_turno_at) cuando = Math.max(new Date(conv.bot_turno_at).getTime(), Date.now() + azar(10, 20) * 1000);
   await db.from('conversaciones').update({ bot_turno_at: new Date(cuando).toISOString(), bot_turno_msg: mensajeId }).eq('id', convId);
   return { programado: true, en_segundos: Math.round((cuando - Date.now()) / 1000) };
 }
