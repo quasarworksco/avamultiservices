@@ -161,7 +161,7 @@ async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones 
       .gte('created_at', new Date(Date.now() - 5 * 60e3).toISOString()).limit(1);
     if (eco?.length) { if (!eco[0].externo_id) await db.from('mensajes_chat').update({ externo_id: externo }).eq('id', eco[0].id); return false; }
   }
-  const { data: conv, error } = await db.from('conversaciones').upsert(fila, { onConflict: 'canal,contacto' }).select('id,auto_fuera_at,cliente_id').single();
+  const { data: conv, error } = await db.from('conversaciones').upsert(fila, { onConflict: 'canal,contacto' }).select('id,auto_fuera_at,cliente_id,bot,bot_cliente,bot_hasta').single();
   if (error || !conv) throw new Error('conversación: ' + (error?.message || ''));
   const adjuntos: Record<string, unknown>[] = [];
   for (const a of archivos) {
@@ -170,11 +170,13 @@ async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones 
     if (!up.error) adjuntos.push({ path, nombre: a.nombre, tipo: a.tipo, tam: a.bytes.length });
   }
   const ins = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: fromMe ? 'saliente' : 'entrante', texto: texto.slice(0, 4000),
-    estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos });
+    estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos }).select('id').single();
   if (ins.error) { if (ins.error.code === '23505') return false; throw new Error('mensaje: ' + ins.error.message); }
   if (!fromMe && !op.historial) {
+    // Contactos nuevos y prospectos: los atiende el bot (si está encendido); a los demás, la respuesta fuera de horario
+    const bot = await pasarAlBot(db, conv, ins.data.id);
     // La respuesta automática se envía en segundo plano para no demorar el webhook
-    const auto = respuestaFueraDeHorario(db, conv, contacto).catch(() => null);
+    const auto = bot ? Promise.resolve(null) : respuestaFueraDeHorario(db, conv, contacto).catch(() => null);
     // @ts-ignore EdgeRuntime existe en Supabase
     if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(auto); else await auto;
     await pedirAnalisis(db, conv.id);
@@ -259,6 +261,22 @@ async function repararLids(db: SupabaseClient) {
     } catch (_) { /* sigue con la siguiente */ }
   }
   return hechos;
+}
+
+// Bot de WhatsApp: decide él mismo si le toca contestar (aquí solo el primer filtro rápido)
+async function pasarAlBot(db: SupabaseClient, conv: Record<string, any>, mensajeId: string) {
+  if (conv.bot === 'apagado' || (conv.cliente_id && !conv.bot_cliente)) return false;
+  const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle();
+  if (!aj?.valor?.activo) return false;
+  if (!cronSec) cronSec = (await db.rpc('cron_secreto')).data || '';
+  if (!cronSec) return false;
+  const p = fetch(Deno.env.get('SUPABASE_URL') + '/functions/v1/bot-whatsapp', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cron-secret': cronSec }, body: JSON.stringify({ tipo: 'mensaje', conversacion_id: conv.id, mensaje_id: mensajeId })
+  }).catch(() => null);
+  // @ts-ignore EdgeRuntime existe en Supabase
+  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(p); else await p;
+  // Si una persona lo está atendiendo, el bot no contesta: queda la respuesta fuera de horario normal
+  return !(conv.bot_hasta && new Date(conv.bot_hasta).getTime() > Date.now());
 }
 
 // La IA (si está conectada) analiza la conversación en segundo plano
