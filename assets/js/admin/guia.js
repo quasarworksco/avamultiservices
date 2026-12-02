@@ -257,8 +257,8 @@
     var caja = el('div', { class: 'gu-inv' + (bienvenida ? ' grande' : ''), role: 'dialog', 'aria-labelledby': 'gu-inv-t' }, [
       el('span', { class: 'gu-inv-ic', 'aria-hidden': 'true', text: bienvenida ? '👋' : '💡' }),
       el('div', { class: 'gu-inv-c' }, [
-        el('b', { id: 'gu-inv-t', text: bienvenida ? '¡Bienvenida al CRM' + (primerNombre() ? ', ' + primerNombre() : '') + '!' : '¿Te muestro cómo funciona ' + R.nombre + '?' }),
-        el('span', { text: bienvenida ? '¿Quieres un recorrido de 2 minutos para ver dónde está cada cosa?' : R.desc + ' Son unos pocos pasos.' }),
+        el('b', { id: 'gu-inv-t', text: bienvenida ? '¡Bienvenido a tu nuevo panel' + (primerNombre() ? ', ' + primerNombre() : '') + '!' : '¿Te muestro cómo funciona ' + R.nombre + '?' }),
+        el('span', { text: bienvenida ? 'Todo está renovado. ¿Te muestro en 2 minutos dónde está cada cosa y cómo se usa?' : R.desc + ' Son unos pocos pasos.' }),
         el('div', { class: 'gu-inv-b' }, [no, si])
       ])
     ]);
