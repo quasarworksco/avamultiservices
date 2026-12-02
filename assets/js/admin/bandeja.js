@@ -765,19 +765,31 @@
         var r = await sb.functions.invoke('ia-mensajes', { body: { conversacion_id: c.id } });
         if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } A.toast(e.error || 'La IA no pudo responder.', 'error'); pintar(); return; }
         if (r.data && r.data.ia) { c.ia = r.data.ia; c.temperatura = r.data.ia.temperatura; c.ia_at = r.data.ia.at; st.iaVista = c.ia_at; }
+        var m = await sb.from('conversaciones').select('memoria,memoria_at').eq('id', c.id).maybeSingle();
+        if (m.data) { c.memoria = m.data.memoria; c.memoria_at = m.data.memoria_at; }
         pintar();
       } });
       if (!ia) { caja.appendChild(el('div', { class: 'ia-h' }, [el('span', { class: 'ia-t' }, [A.icon('i-sparkles', 'icon-sm'), 'Asistente con IA']), analizar])); return; }
       var datos = [ia.telefono ? 'Tel. ' + ia.telefono : null, ia.email ? ia.email : null].filter(Boolean).join(' · ');
       var resumen = (ia.resumen || '') + (datos ? ' · ' + datos : '');
       // Compacta: una línea con lo esencial; la sugerencia se abre solo si se pide
+      var recuerda = c.memoria ? el('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(!!st.memAbierta), text: st.memAbierta ? 'Ocultar memoria' : 'Lo que recuerda', title: 'Lo que el asistente recuerda de esta persona', onclick: function () { st.memAbierta = !st.memAbierta; pintar(); } }) : null;
       var ver = ia.sugerencia ? el('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(!!st.iaAbierta), text: st.iaAbierta ? 'Ocultar sugerencia' : 'Ver sugerencia', onclick: function () { st.iaAbierta = !st.iaAbierta; pintar(); } }) : null;
       caja.appendChild(el('div', { class: 'ia-h' }, [
         el('span', { class: 'ia-t' }, [A.icon('i-sparkles', 'icon-sm'), 'IA']), pastillaTemp(ia.temperatura),
         ia.servicio && A.SERVICIOS[ia.servicio] ? el('span', { class: 'muted ia-busca', text: 'Busca: ' + A.SERVICIOS[ia.servicio].corto }) : null,
         ia.idioma === 'en' ? el('span', { class: 'muted', text: 'Escribe en inglés' }) : null,
-        el('span', { class: 'ia-r', title: resumen, text: resumen }), ver, analizar
+        el('span', { class: 'ia-r', title: resumen, text: resumen }), recuerda, ver, analizar
       ]));
+      if (c.memoria && st.memAbierta) {
+        caja.appendChild(el('div', { class: 'ia-s ia-mem' }, [
+          el('small', { class: 'muted', text: 'Lo que recuerda de esta persona' + (c.memoria_at ? ' · actualizado ' + new Date(c.memoria_at).toLocaleDateString('es-US', { day: 'numeric', month: 'short' }) : '') + '. Lo usa el asistente de WhatsApp para no volver a preguntar.' }),
+          el('p', { text: c.memoria }),
+          el('button', { type: 'button', class: 'mini-btn', text: 'Olvidar', onclick: async function () {
+            if (!confirm('¿Olvidar lo que recuerda de esta persona? Se volverá a armar con los próximos mensajes.')) return;
+            if (await guardarConv(c, { memoria: null, memoria_at: null })) { st.memAbierta = false; pintar(); A.toast('Memoria borrada'); }
+          } })]));
+      }
       if (ia.sugerencia && st.iaAbierta) {
         caja.appendChild(el('div', { class: 'ia-s' }, [el('p', { text: ia.sugerencia }),
           el('button', { type: 'button', class: 'mini-btn', text: 'Usar esta respuesta', onclick: function () { txt.value = ia.sugerencia; if (crecer) crecer(); txt.focus(); } })]));
@@ -1038,7 +1050,7 @@
     instr.value = cfg.instrucciones || '';
     var card = el('div', { class: 'card bot-card', style: 'margin-top:14px' }, [
       el('div', { class: 'card-h' }, [el('h3', { class: 't' }, [A.icon('i-sparkles', 'icon-sm'), ' Asistente virtual de WhatsApp']), el('span', { class: 'switch' }, [activo, el('span')])]),
-      el('p', { class: 'muted', text: 'Contesta solo a personas nuevas y prospectos: entiende qué necesitan, resuelve dudas generales, pide su nombre y les agenda la cita en tu Agenda con los horarios libres. Los registra en Clientes y mueve su etapa. No contesta a clientes con trámites, ni a chats que estás atendiendo tú: si escribes en un chat, se calla ahí por las horas que elijas. Si piden una persona, mandan documentos o algo se complica, te pasa la conversación con una tarea y un aviso a tu WhatsApp. Nunca da precios ni asesoría legal y dice que es un asistente virtual si se lo preguntan.' }),
+      el('p', { class: 'muted', text: 'Contesta solo a personas nuevas y prospectos: entiende qué necesitan, resuelve dudas generales, pide su nombre y les agenda la cita en tu Agenda con los horarios libres. Los registra en Clientes y mueve su etapa. No contesta a clientes con trámites, ni a chats que estás atendiendo tú: si escribes en un chat, se calla ahí por las horas que elijas. Si piden una persona, mandan documentos o algo se complica, te pasa la conversación con una tarea y un aviso a tu WhatsApp. Recuerda lo que cada persona le contó y aprende de lo que tú contestas. No inventa precios (solo usa los que le enseñó el equipo), no da asesoría legal y dice que es un asistente virtual si se lo preguntan.' }),
       listo ? null : el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'Necesita WhatsApp conectado con WAHA y la clave de Groq (Ajustes → Integraciones).']),
       duena ? null : el('p', { class: 'muted', style: 'font-size:12px', text: 'Solo la administradora puede cambiar estos ajustes.' }),
       el('div', { class: 'bot-ops' }, [
@@ -1053,7 +1065,8 @@
         el('label', {}, [el('span', { text: 'Máximo por chat al día' }), sel('max_dia', [['10', '10 mensajes'], ['25', '25 mensajes'], ['50', '50 mensajes']])])
       ]),
       el('label', { class: 'bot-instr' }, [el('span', { text: 'Indicaciones para el asistente (opcional)' }), instr]),
-      simuladorBot(instr)
+      simuladorBot(instr),
+      conocimientoBot()
     ]);
     async function guardar() {
       var n = Object.assign({}, cfg);
@@ -1069,6 +1082,70 @@
     card.querySelectorAll('[data-k]').forEach(function (i) { i.addEventListener('change', guardar); });
     return card;
   }
+  /* Lo que aprendió: cuando el asistente pasa un chat a una persona, lo que el equipo contesta ahí se convierte
+     (sin datos personales) en una respuesta que el asistente usa con otros clientes. Aquí se revisa, corrige o borra. */
+  function conocimientoBot() {
+    var lista = el('div', { class: 'kb-l' }, [el('p', { class: 'muted', text: 'Cargando…' })]);
+    var filtro = 'todo';
+    function fila(k) {
+      var p = el('input', { class: 'input sm', value: k.pregunta, maxlength: 600, 'aria-label': 'Pregunta' });
+      var rsp = el('textarea', { class: 'input sm', maxlength: 2000, 'aria-label': 'Respuesta' }); rsp.value = k.respuesta;
+      var f = el('div', { class: 'kb-i' + (k.estado === 'pausado' ? ' pausado' : '') }, [
+        el('div', { class: 'kb-q' }, [el('b', { text: k.pregunta }), el('small', { class: 'muted', text: (k.origen === 'manual' ? 'Agregada a mano' : 'Aprendida de una respuesta del equipo') + ' · ' + new Date(k.updated_at).toLocaleDateString('es-US', { day: 'numeric', month: 'short' }) + (k.estado === 'pausado' ? ' · En pausa' : '') })]),
+        el('p', { class: 'kb-r', text: k.respuesta }),
+        el('div', { class: 'kb-acc' }, [
+          el('button', { type: 'button', class: 'mini-btn', text: 'Editar', onclick: function () {
+            f.innerHTML = ''; f.append(p, rsp, el('div', { class: 'kb-acc' }, [
+              el('button', { type: 'button', class: 'mini-btn', text: 'Guardar', onclick: async function () {
+                if (p.value.trim().length < 3 || rsp.value.trim().length < 2) { A.toast('Escribe la pregunta y la respuesta.', 'error'); return; }
+                var u = await sb.from('bot_conocimiento').update({ pregunta: p.value.trim(), respuesta: rsp.value.trim() }).eq('id', k.id);
+                if (u.error) A.toast('No se pudo guardar.', 'error'); else { A.toast('Guardado'); cargar(); }
+              } }),
+              el('button', { type: 'button', class: 'link-btn', text: 'Cancelar', onclick: cargar })]));
+          } }),
+          el('button', { type: 'button', class: 'mini-btn', text: k.estado === 'pausado' ? 'Activar' : 'Pausar', onclick: async function () {
+            var u = await sb.from('bot_conocimiento').update({ estado: k.estado === 'pausado' ? 'activo' : 'pausado' }).eq('id', k.id);
+            if (u.error) A.toast('No se pudo cambiar.', 'error'); else cargar();
+          } }),
+          el('button', { type: 'button', class: 'mini-btn', text: 'Borrar', onclick: async function () {
+            if (!confirm('¿Borrar esta respuesta? El asistente dejará de usarla.')) return;
+            var d = await sb.from('bot_conocimiento').delete().eq('id', k.id);
+            if (d.error) A.toast('No se pudo borrar.', 'error'); else { A.toast('Borrada'); cargar(); }
+          } })
+        ])
+      ]);
+      return f;
+    }
+    async function cargar() {
+      var r = await sb.from('bot_conocimiento').select('id,pregunta,respuesta,origen,estado,updated_at').neq('estado', 'procesando').order('updated_at', { ascending: false }).limit(200);
+      var q = await sb.from('bot_conocimiento').select('id', { count: 'exact', head: true }).eq('estado', 'procesando');
+      lista.innerHTML = '';
+      if (r.error) { lista.appendChild(el('p', { class: 'muted', text: 'No se pudo leer: ' + r.error.message })); return; }
+      if (q.count) lista.appendChild(el('p', { class: 'kb-nota', text: 'Aprendiendo de ' + q.count + (q.count === 1 ? ' respuesta' : ' respuestas') + ' del equipo… en unos minutos aparecen aquí.' }));
+      var datos = r.data.filter(function (k) { return filtro === 'todo' || (filtro === 'pausado' ? k.estado === 'pausado' : k.estado === 'activo'); });
+      if (!r.data.length) lista.appendChild(el('p', { class: 'muted', text: 'Todavía nada. Cuando el asistente te pase un chat y tú contestes, aprende de tu respuesta. También puedes agregar una a mano.' }));
+      datos.forEach(function (k) { lista.appendChild(fila(k)); });
+    }
+    var np = el('input', { class: 'input sm', maxlength: 600, placeholder: 'Pregunta. Ej.: ¿Cuánto cuesta el ITIN?' });
+    var nr = el('textarea', { class: 'input sm', maxlength: 2000, placeholder: 'Respuesta que dará el asistente. Ej.: El ITIN cuesta $150 e incluye la revisión de documentos.' });
+    var nueva = el('div', { class: 'kb-nueva', hidden: true }, [np, nr, el('div', { class: 'kb-acc' }, [
+      el('button', { type: 'button', class: 'mini-btn', text: 'Agregar', onclick: async function () {
+        if (np.value.trim().length < 3 || nr.value.trim().length < 2) { A.toast('Escribe la pregunta y la respuesta.', 'error'); return; }
+        var i = await sb.from('bot_conocimiento').insert({ pregunta: np.value.trim(), respuesta: nr.value.trim(), origen: 'manual', estado: 'activo' });
+        if (i.error) { A.toast('No se pudo agregar: ' + i.error.message, 'error'); return; }
+        np.value = ''; nr.value = ''; nueva.hidden = true; A.toast('Agregada: el asistente ya la usa.'); cargar();
+      } }),
+      el('button', { type: 'button', class: 'link-btn', text: 'Cancelar', onclick: function () { nueva.hidden = true; } })])]);
+    var sel = el('select', { class: 'input sm', 'aria-label': 'Mostrar', onchange: function () { filtro = sel.value; cargar(); } }, [['todo', 'Todas'], ['activo', 'Activas'], ['pausado', 'En pausa']].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+    cargar();
+    return el('div', { class: 'kb' }, [
+      el('div', { class: 'kb-h' }, [el('div', null, [el('b', { text: 'Lo que aprendió del equipo' }),
+        el('small', { class: 'muted', text: 'Cuando te pasa un chat y tú contestas, guarda tu respuesta (sin datos del cliente) y la usa con otros clientes. Revisa que esté bien; puedes corregirla, pausarla o borrarla.' })]),
+        sel, el('button', { type: 'button', class: 'mini-btn', text: '+ Agregar', onclick: function () { nueva.hidden = false; np.focus(); } })]),
+      nueva, lista
+    ]);
+  }
+
   // Conversación de prueba: no envía nada ni guarda nada
   function simuladorBot(instr) {
     var hist = [];

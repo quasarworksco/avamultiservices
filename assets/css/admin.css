@@ -2271,3 +2271,29 @@ html[data-tema="mono"] { --fondo-1: rgba(0, 0, 0, 0.06); --fondo-2: rgba(0, 0, 0
   .dock-pop { box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(42, 42, 42, 0.08), 0 18px 36px -14px rgba(42, 42, 42, 0.35), 0 44px 80px -30px rgba(42, 42, 42, 0.5); }
 }
 @media (prefers-reduced-motion: reduce) { .stat:hover, .card:hover, .pl-card:hover { transform: none; } }
+
+/* ---------- Memoria del asistente y lo que aprendió el bot ---------- */
+.as-hbtn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font: 600 12px/1 inherit; cursor: pointer; white-space: nowrap; }
+.as-hbtn:hover { background: rgba(255,255,255,.18); }
+.as-head .icon-btn + .icon-btn { margin-left: -4px; }
+.as-mem { max-height: 45%; overflow: auto; padding: 10px 14px; background: var(--bg-soft, #faf7f5); border-bottom: 1px solid var(--line); }
+.as-mem-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.as-mem-i { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line); }
+.as-mem-i > div { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.as-mem-i small { font-size: 11px; color: var(--muted); }
+@media (max-width: 520px) { .as-hbtn span { display: none; } }
+.ia-mem p { white-space: pre-line; font-size: 13px; margin: 6px 0; }
+.kb { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.kb-h { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.kb-h > div { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; }
+.kb-h small { font-size: 12px; }
+.kb-l { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 460px; overflow: auto; }
+.kb-i, .kb-nueva { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.6); }
+.kb-nueva { margin-top: 10px; }
+.kb-i.pausado { opacity: .6; }
+.kb-q { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.kb-q small { font-size: 11px; }
+.kb-r { margin: 0; font-size: 13px; white-space: pre-line; }
+.kb-acc { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.kb-i textarea, .kb-nueva textarea { min-height: 70px; }
+.kb-nota { font-size: 12px; padding: 8px 10px; border-radius: 10px; background: var(--accent-soft, #f6ece9); margin: 0; }

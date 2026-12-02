@@ -4,6 +4,8 @@
 // - Panel (todo el equipo activo): { pregunta, historial? } responde sobre el negocio (pendientes, casos, citas, servicios…);
 //   ventas y cobros solo a quien tiene permiso de Cobros, y los pendientes de otros solo a quien tiene permiso de Tareas.
 //   { resumen: 'diario' | 'semanal' | 'mensual' } devuelve el texto del resumen.
+// Memoria: «recuerda que …» se guarda para siempre (asistente_memoria) y «olvida …» lo borra; cada pregunta y respuesta
+//   queda en asistente_chats para retomar la conversación. También usa lo que el bot aprendió del equipo (bot_conocimiento).
 // Privacidad: a la IA solo le llegan cifras y nombres cortos (nombre + inicial). Nunca teléfonos, correos, direcciones ni SSN.
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
@@ -130,7 +132,9 @@ Reglas:
 - Fechas en formato «lunes 1 de diciembre». «hoy» es el campo hoy del JSON.
 - Si no hay datos de ventas o cobros en el JSON, es porque esta persona no tiene ese permiso: dilo así.
 - Si una factura aparece en «facturas_por_revisar», advierte que puede estar ya pagada y hay que verificarla antes de cobrar. No redactes mensajes de cobro.
-- No pidas ni muestres datos sensibles (SSN, teléfonos de clientes, correos, direcciones).`;
+- No pidas ni muestres datos sensibles (SSN, teléfonos de clientes, correos, direcciones).
+- «memoria_del_equipo» son cosas que el equipo te pidió recordar: tenlas en cuenta siempre y úsalas cuando vengan al caso.
+- «conocimiento_del_bot» son respuestas que el equipo dio a clientes por WhatsApp y el bot aprendió: sirven para contestar preguntas sobre precios, requisitos o cómo se hace un trámite.`;
 async function preguntar(pregunta: string, historial: { rol: string; texto: string }[], datos: unknown) {
   if (!K.GROQ_API_KEY) return 'La IA no está conectada (falta la clave de Groq en Ajustes).';
   const msgs = [
@@ -152,6 +156,18 @@ async function preguntar(pregunta: string, historial: { rol: string; texto: stri
     } catch (_) { /* siguiente modelo */ }
   }
   return 'No pude responder ahora mismo. Intenta de nuevo en un momento.';
+}
+
+/* ---------- Memoria ---------- */
+const RECORDAR = /^\s*(?:por favor,?\s*)?(?:recuerda(?:te)?|acu[eé]rdate(?:\s+de)?|no\s+olvides|toma\s+nota|anota|apunta|guarda\s+esto)\b[\s,:]*(?:que\s+|de\s+que\s+)?/i;
+const OLVIDAR = /^\s*(?:por favor,?\s*)?(?:olvida(?:te)?(?:\s+de)?|borra\s+de\s+tu\s+memoria|ya\s+no\s+recuerdes)\b[\s,:]*(?:que\s+|lo\s+de\s+|eso\s+de\s+(?:que\s+)?)?/i;
+const normal = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+async function memoria(db: SupabaseClient) {
+  const [{ data: m }, { data: k }] = await Promise.all([
+    db.from('asistente_memoria').select('texto,autor,created_at').order('created_at', { ascending: false }).limit(80),
+    db.from('bot_conocimiento').select('pregunta,respuesta').eq('estado', 'activo').order('updated_at', { ascending: false }).limit(40)
+  ]);
+  return { memoria_del_equipo: (m || []).map((x) => x.texto + (x.autor ? ` (lo pidió ${x.autor})` : '')), conocimiento_del_bot: (k || []).map((x) => ({ p: x.pregunta, r: x.respuesta })) };
 }
 
 async function datosPara(db: SupabaseClient, tipo: string) {
@@ -199,8 +215,33 @@ Deno.serve(async (req) => {
     }
     const pregunta = String(body.pregunta || '').trim();
     if (!pregunta) return json(req, 400, { error: 'Escribe una pregunta' });
+    const charla = async (respuesta: string, extra: Record<string, unknown> = {}) => {
+      await db.from('asistente_chats').insert([{ user_id: u.user!.id, rol: 'yo', texto: pregunta.slice(0, 4000) }, { user_id: u.user!.id, rol: 'asistente', texto: respuesta.slice(0, 8000) }]);
+      return json(req, 200, { respuesta, ...extra });
+    };
+    // «Recuerda que…»: se guarda para siempre
+    if (RECORDAR.test(pregunta)) {
+      let nota = pregunta.replace(RECORDAR, '').trim().replace(/^[\s,.:;-]+/, '');
+      nota = nota.charAt(0).toUpperCase() + nota.slice(1);
+      if (nota.length < 3) return charla('¿Qué quieres que recuerde? Escríbelo así: «Recuerda que los sábados cerramos a las 2».');
+      if (/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|\b(?:\d[ -]?){12,19}\b/.test(nota)) return charla('Eso parece tener un número sensible (SSN, ITIN, tarjeta o cuenta). Por seguridad no lo guardo; escríbelo sin el número.');
+      await db.from('asistente_memoria').insert({ texto: nota.slice(0, 600), creado_por: u.user.id, autor: yo.nombre });
+      return charla('Listo, lo recordaré siempre: _' + nota.slice(0, 600) + '_\n\nPuedes ver o borrar lo que recuerdo en el botón «Lo que recuerdo».', { recordado: true });
+    }
+    // «Olvida…»: borra lo que coincida
+    if (OLVIDAR.test(pregunta)) {
+      const busca = normal(pregunta.replace(OLVIDAR, '')).split(/[^a-z0-9ñ]+/).filter((w) => w.length > 3);
+      const { data: todas } = await db.from('asistente_memoria').select('id,texto,creado_por').order('created_at', { ascending: false }).limit(200);
+      const { data: admin } = await comoUsuario.rpc('is_admin');
+      const coinciden = (todas || []).filter((m) => busca.length && busca.every((w) => normal(m.texto).includes(w)));
+      const puedo = coinciden.filter((m) => admin || m.creado_por === u.user!.id);
+      if (!coinciden.length) return charla('No encontré nada parecido en lo que recuerdo. Revisa la lista en «Lo que recuerdo».');
+      if (!puedo.length) return charla('Eso lo guardó otra persona del equipo; solo ella o un administrador lo pueden borrar.');
+      await db.from('asistente_memoria').delete().in('id', puedo.map((m) => m.id));
+      return charla('Listo, ya lo olvidé:\n' + puedo.map((m) => '• ' + m.texto).join('\n'), { recordado: true });
+    }
     const { data: negocio } = await db.rpc('contexto_negocio');
-    const ctx: Record<string, any> = { quien_pregunta: yo.nombre, ...(negocio || {}) };
+    const ctx: Record<string, any> = { quien_pregunta: yo.nombre, ...(negocio || {}), ...(await memoria(db).catch(() => ({}))) };
     // Sin permiso de Tareas, cada quien ve solo sus propios pendientes
     if (!tareas && Array.isArray(ctx.equipo)) ctx.equipo = ctx.equipo.filter((m: any) => m.nombre === yo.nombre);
     if (cobros) {
@@ -212,9 +253,13 @@ Deno.serve(async (req) => {
         facturas_por_revisar: mes?.facturas_por_revisar, cobros_proximos_7_dias: mes?.cobros_proximos_7_dias, mejores_pagos: mes?.mejores_pagos };
       ctx.cobros_mes_pasado = { ventas: mesPasado?.ventas, ventas_por_servicio: mesPasado?.ventas_por_servicio, periodo: mesPasado?.periodo };
     }
-    const historial = Array.isArray(body.historial) ? body.historial : [];
+    let historial = Array.isArray(body.historial) ? body.historial : null;
+    if (!historial) {   // sin historial del navegador: se retoma lo último que habló con el asistente
+      const { data: h } = await db.from('asistente_chats').select('rol,texto').eq('user_id', u.user.id).order('id', { ascending: false }).limit(8);
+      historial = (h || []).reverse();
+    }
     const respuesta = await preguntar(pregunta, historial, ctx);
-    return json(req, 200, { respuesta });
+    return charla(respuesta);
   } catch (e) {
     return json(req, 500, { error: 'No se pudo leer el CRM: ' + (e as Error).message });
   }
