@@ -346,8 +346,10 @@ async function atender(convId: string, mensajeId: string, sinEspera = false) {
   if (!conv) return;
   const motivo = await elegible(conv, cfg.bot);
   if (motivo) return;
-  // Solo contesta el último mensaje; y si alguien ya contestó después, no se mete
-  const { data: ult } = await db.from('mensajes_chat').select('id,direccion,adjuntos,created_at').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(1);
+  // Solo contesta el último mensaje; y si alguien ya contestó después, no se mete.
+  // Los mensajes automáticos (saludo de WhatsApp Business, recordatorios) no cuentan como que alguien contestó.
+  const { data: ult } = await db.from('mensajes_chat').select('id,direccion,adjuntos,created_at').eq('conversacion_id', convId)
+    .or('direccion.eq.entrante,automatico.eq.false,bot.eq.true').order('created_at', { ascending: false }).limit(1);
   if (!ult?.length || ult[0].direccion !== 'entrante' || ult[0].id !== mensajeId) return;
   // Candado: una respuesta a la vez por chat
   const hace = new Date(Date.now() - 120e3).toISOString();
