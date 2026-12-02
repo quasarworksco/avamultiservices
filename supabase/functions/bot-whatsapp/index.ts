@@ -360,7 +360,13 @@ async function atender(convId: string, mensajeId: string, sinEspera = false) {
   const hace = new Date(Date.now() - 120e3).toISOString();
   const { data: lock } = await db.from('conversaciones').update({ bot_resp_at: new Date().toISOString() }).eq('id', convId)
     .or(`bot_resp_at.is.null,bot_resp_at.lt.${hace}`).select('id');
-  if (!lock?.length) return;
+  // Si está contestando otro mensaje de este chat, se reintenta en unos segundos (no se pierde)
+  if (!lock?.length) { await db.from('conversaciones').update({ bot_turno_at: new Date(Date.now() + 15e3).toISOString(), bot_turno_msg: mensajeId }).eq('id', convId).is('bot_turno_at', null); return; }
+  try { await responder(cfg, conv, convId, mensajeId, ult); }
+  finally { await db.from('conversaciones').update({ bot_resp_at: null }).eq('id', convId); }   // suelta el candado al terminar
+}
+
+async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<string, any>, convId: string, mensajeId: string, ult: Record<string, any>[]) {
   // Si mandó una nota de voz, se espera a que la IA la transcriba
   for (let i = 0; i < 4; i++) {
     const adj = (ult[0].adjuntos || []) as Record<string, any>[];
