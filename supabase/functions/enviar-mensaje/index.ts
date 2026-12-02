@@ -21,12 +21,13 @@ const COBROS = ['factura_nueva', 'recordatorio_factura', 'recordatorio_pago', 'c
 const TRANSACCIONALES = ['recibo', 'recordatorio_cita', 'baja'];
 const POR_RONDA = 2; // el cron corre cada 2 minutos: hasta ~40 por hora, con pausas de persona
 
-// Horario de envío (Dallas). Recibos y recordatorios de cita también salen los domingos.
+// Horario de envío (Dallas): de 9 a. m. a 7 p. m.; recibos y recordatorios de cita de 8 a. m. a 8 p. m. y también los domingos
+// (una cita a las 9 a. m. recibe su recordatorio a las 8).
 function horaDallas(d = new Date()) { return new Date(d.toLocaleString('en-US', { timeZone: 'America/Chicago' })); }
 function abierto(d: Date, transaccional: boolean) {
   const x = horaDallas(d), h = x.getHours();
   if (x.getDay() === 0 && !transaccional) return false;
-  return h >= 9 && h < 19;
+  return transaccional ? h >= 8 && h < 20 : h >= 9 && h < 19;
 }
 // Horas de oficina que han pasado desde «desde»: un aviso solo se vence si de verdad tuvo tiempo de salir
 function horasAbiertas(desde: Date, transaccional: boolean) {
@@ -254,7 +255,9 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
     const k = String(m.clave_unica || '').split(':');
     if (k[0] === 'cita' && UUID.test(k[1] || '')) {
       const { data: c } = await db.from('citas').select('inicio,estado').eq('id', k[1]).maybeSingle();
-      const motivo = !c ? 'La cita ya no existe' : /cancel/.test(String(c.estado || '')) ? 'La cita se canceló' : new Date(c.inicio).getTime() < Date.now() ? 'La cita ya pasó' : null;
+      // «cita:<id>:h<hora>» es el recordatorio del mismo día: si la cita se movió de hora, ya no vale
+      const movida = /^h\d+$/.test(k[2] || '') && c && Math.round(new Date(c.inicio).getTime() / 1000) !== Number(k[2].slice(1));
+      const motivo = !c ? 'La cita ya no existe' : /cancel/.test(String(c.estado || '')) ? 'La cita se canceló' : new Date(c.inicio).getTime() < Date.now() ? 'La cita ya pasó' : movida ? 'La cita cambió de hora' : null;
       if (motivo) { await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivo }).eq('id', m.id); return { ok: false, codigo: 'cita_invalida', error: motivo }; }
     }
   }
@@ -324,7 +327,7 @@ Deno.serve(async (req) => {
     const cobroSolo = !!cfg.recordatorio_pago?.activo && cfg.recordatorio_pago?.solos !== false;
     const tipos: string[] = (Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO)
       .filter((t: string) => !COBROS.includes(t) || (t === 'recordatorio_pago' && cobroSolo));
-    // Horario de Dallas: lunes a sábado de 9 a. m. a 7 p. m. (recibos y citas también el domingo)
+    // Horario de Dallas: lunes a sábado de 9 a. m. a 7 p. m. (recibos y citas de 8 a. m. a 8 p. m., también el domingo)
     const ahoraD = new Date();
     if (!abierto(ahoraD, true)) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
     const tiposHoy = abierto(ahoraD, false) ? tipos : tipos.filter((t) => TRANSACCIONALES.includes(t));
