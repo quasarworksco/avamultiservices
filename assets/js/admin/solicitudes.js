@@ -3,7 +3,7 @@
   'use strict';
   var A = window.AVA, el = A.el, sb = A.sb;
   var BUCKET = 'documentos';
-  var COLS = 'id,created_at,estado,objetivos,nombre,apellidos,email,telefono,fecha_nacimiento,empleador,direccion,direccion_postal,pais,region,ciudad,codigo_postal,documentos,autoriza_credito,acepta_marketing,notas';
+  var COLS = 'id,created_at,estado,objetivos,nombre,apellidos,email,telefono,fecha_nacimiento,empleador,direccion,direccion_postal,pais,region,ciudad,codigo_postal,documentos,autoriza_credito,acepta_marketing,notas,token,faltan,pedidos,pedido_at,completada_at';
   var ESTADOS = { nuevo: 'Nueva', en_proceso: 'En proceso', completado: 'Completada', archivado: 'Archivada' };
   var DOCS = { licencia: 'Licencia de conducir o ID', factura: 'Factura (bill) a su nombre', 'seguro-social': 'Tarjeta de Seguro Social' };
 
@@ -175,7 +175,7 @@
     }
     vis.forEach(function (r) {
       list.appendChild(el('button', { class: 'row', type: 'button', onclick: function () { abrir(r); } }, [
-        el('span', { class: 'who-cell' }, [el('span', { class: 'avatar', text: A.iniciales(A.nombreDe(r)) }), el('div', null, [el('div', { class: 'name', text: A.nombreDe(r) }), el('div', { class: 'muted', text: r.telefono })])]),
+        el('span', { class: 'who-cell' }, [el('span', { class: 'avatar', text: A.iniciales(A.nombreDe(r)) }), el('div', null, [el('div', { class: 'name', text: A.nombreDe(r) }), el('div', { class: 'muted' }, [r.telefono || '', (r.faltan || []).length && /^(nuevo|en_proceso)$/.test(r.estado) ? el('span', { class: 'falta-tag', text: 'Incompleta' }) : null])])]),
         el('span', { class: 'muted hide-m', text: r.email }),
         el('span', { class: 'muted hide-m', text: (r.objetivos || []).join(', ') || '—' }),
         el('span', { class: 'muted hide-m', text: A.fecha(r.created_at) }),
@@ -220,6 +220,27 @@
   }
   A.documentosSolicitud = documentos;
 
+  var FALTA = { ssn: 'Número de Seguro Social', licencia: 'Licencia de conducir o ID', domicilio: 'Comprobante de domicilio', empleo: 'Lugar de empleo' };
+  function enlaceCompletar(r) { return 'https://avamultiservices.com/formularios/completar/?t=' + r.token; }
+  // Qué le falta al formulario y cuántas veces se le pidió (lo revisa el CRM cada hora)
+  function faltaSec(r) {
+    var f = r.faltan || [];
+    if (!f.length) {
+      return r.completada_at ? el('div', { class: 'msg ok', style: 'display:block', text: 'Completó lo que faltaba desde su enlace el ' + A.fecha(r.completada_at, true) + '.' }) : null;
+    }
+    var pedidos = r.pedidos >= 99 ? 'No se le pide solo porque llegó antes de activar esta función.' : r.pedidos ? 'Se le pidió ' + r.pedidos + (r.pedidos === 1 ? ' vez' : ' veces') + ' por WhatsApp y correo' + (r.pedido_at ? ' (la última ' + A.hace(r.pedido_at) + ')' : '') + '.' : 'Se le pedirá solo por WhatsApp y correo.';
+    var copiar = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: function () {
+      var url = enlaceCompletar(r);
+      (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { A.toast('Enlace copiado. Pégalo en el chat del cliente.'); }, function () { prompt('Copia este enlace:', url); });
+    } }, [A.icon('i-copy', 'icon-sm'), el('span', { text: 'Copiar enlace para completar' })]);
+    return el('section', { class: 'd-sec falta-sec' }, [
+      el('h3', { text: 'Le falta' }),
+      el('ul', { class: 'falta-l' }, f.map(function (k) { return el('li', { text: FALTA[k] || k }); })),
+      el('p', { class: 'muted', style: 'font-size:12.5px;margin:6px 0 10px', text: pedidos + ' El enlace solo le deja subir lo que falta.' }),
+      r.token ? copiar : null
+    ]);
+  }
+
   async function abrir(r) {
     history.replaceState(null, '', '#/solicitudes/' + r.id);
     var estado = el('select', { class: 'input' }, Object.keys(ESTADOS).map(function (k) { return el('option', { value: k, text: ESTADOS[k] }); }));
@@ -233,6 +254,7 @@
       titulo: A.nombreDe(r),
       meta: 'Formulario de inicio · ' + A.fecha(r.created_at, true),
       cuerpo: [
+        faltaSec(r),
         A.seccion('Objetivo', [['Quiere mejorar su crédito para', (r.objetivos || []).join(', ')]]),
         A.seccion('Datos personales', [['Nombre', r.nombre], ['Apellidos', r.apellidos], ['Email', r.email], ['Teléfono', r.telefono],
           ['Fecha de nacimiento', A.fecha(r.fecha_nacimiento)], ['Social Security Number', sensible(r, 'ssn')], ['Empleador', r.empleador]]),

@@ -120,6 +120,32 @@ function variables(texto: string, v: Record<string, string>) {
 }
 
 /* ---------- Enviar un correo ya guardado ---------- */
+const UUIDRE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+async function avisoInvalido(m: Record<string, any>): Promise<string | null> {
+  const k = String(m.clave_unica || '').split(':');
+  if (!UUIDRE.test(k[1] || '')) return null;
+  if (k[0] === 'facv') {
+    const { data: f } = await db.from('facturas').select('estado,pago_id').eq('id', k[1]).maybeSingle();
+    if (!f) return 'La factura ya no existe';
+    if (f.estado !== 'pendiente' || f.pago_id) return 'La factura ya está ' + (f.estado === 'pendiente' ? 'pagada' : f.estado);
+  }
+  if (k[0] === 'planv') {
+    const { data: p } = await db.from('planes').select('activo,estado_cobro').eq('id', k[1]).maybeSingle();
+    if (!p || !p.activo) return 'La mensualidad ya no está activa';
+    if (p.estado_cobro === 'activo') return 'La mensualidad ya se cobra sola con tarjeta';
+  }
+  if (k[0] === 'form') {
+    const { data: s } = await db.from('solicitudes').select('estado,faltan').eq('id', k[1]).maybeSingle();
+    if (!s || !['nuevo', 'en_proceso'].includes(s.estado)) return 'La solicitud ya no está abierta';
+    if (Array.isArray(s.faltan) && !s.faltan.length) return 'Ya completó su formulario';
+  }
+  if (k[0] === 'ronda') {
+    const { data: o } = await db.from('oportunidades').select('estado').eq('id', k[1]).maybeSingle();
+    if (!o || o.estado !== 'abierta') return 'El proceso de crédito ya no está abierto';
+  }
+  return null;
+}
+
 async function enviarFila(c: Conexion, id: string) {
   const { data: m } = await db.from('correos').select('*').eq('id', id).maybeSingle();
   if (!m) return { ok: false, error: 'Correo no encontrado' };
@@ -132,6 +158,12 @@ async function enviarFila(c: Conexion, id: string) {
       await db.from('correos').update({ estado: 'cancelado', error: 'La tarjeta cambió de etapa' }).eq('id', m.id);
       return { ok: false, error: 'La tarjeta cambió de etapa' };
     }
+  }
+  // Avisos automáticos: se revisa justo antes de enviar que sigan valiendo
+  const motivo = await avisoInvalido(m);
+  if (motivo) {
+    await db.from('correos').update({ estado: 'cancelado', error: motivo }).eq('id', m.id);
+    return { ok: false, error: motivo };
   }
   const aj = await ajustesCorreo();
   const firma = String(aj.correo.firma || 'AVA Multiservices');
@@ -154,8 +186,10 @@ async function enviarFila(c: Conexion, id: string) {
     const { data: o } = await db.from('correos').select('thread_id,mensaje_id').eq('id', m.responde_a).maybeSingle();
     hilo = hilo || o?.thread_id || null; enRespuesta = o?.mensaje_id || null;
   }
-  const texto = String(m.texto || '') + '\n\n' + firma;
-  const html = m.html || plantillaHtml(String(m.texto || ''), firma, null);
+  const boton = m.boton && typeof m.boton.url === 'string' ? { texto: String(m.boton.texto || 'Abrir'), url: String(m.boton.url) } : null;
+  // En la versión de texto plano el botón va como enlace
+  const texto = String(m.texto || '') + (boton && !String(m.texto || '').includes(boton.url) ? '\n\n' + boton.texto + ': ' + boton.url : '') + '\n\n' + firma;
+  const html = m.html || plantillaHtml(String(m.texto || ''), firma, boton);
   const raw = mime({ de: remitente, para: m.para, cc: m.cc, asunto: m.asunto, texto, html, enRespuesta, adjuntos });
   try {
     const r = await g(c, 'POST', '/messages/send', hilo ? { raw, threadId: hilo } : { raw });

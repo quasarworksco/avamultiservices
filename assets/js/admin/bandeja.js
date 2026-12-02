@@ -9,7 +9,7 @@
     instagram: { n: 'Instagram', ic: 'i-instagram' },
     sms: { n: 'SMS', ic: 'i-message' }
   };
-  var TIPOS = { aviso_etapa: 'Cambio de etapa', recordatorio_documentos: 'Documentos', recordatorio_pago: 'Pago', recordatorio_cita: 'Cita', resena: 'Reseña de Google', campana: 'Campaña', franchise_tax: 'Franchise Tax', fuera_horario: 'Fuera de horario', manual: 'Manual' };
+  var TIPOS = { aviso_etapa: 'Cambio de etapa', recordatorio_documentos: 'Documentos', recordatorio_pago: 'Recordatorio de pago', recordatorio_factura: 'Factura pendiente', factura_nueva: 'Factura nueva', cobro_atrasado: 'Cobro atrasado', recibo: 'Recibo', pipeline: 'Etapa', formulario_incompleto: 'Formulario incompleto', resumen_ronda: 'Avance del mes', baja: 'Confirmación de BAJA', recordatorio_cita: 'Cita', resena: 'Reseña de Google', campana: 'Campaña', franchise_tax: 'Franchise Tax', fuera_horario: 'Fuera de horario', manual: 'Manual' };
   var st = { tab: 'chats', conv: null, canal: 'todos', etapa: 'todas' };
   var ui = {};
 
@@ -652,6 +652,13 @@
     cuerpoChat.appendChild(el('div', { class: 'chat-f' }, [
       cerrada ? el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'Pasaron más de 24 h desde su último mensaje: Meta no deja responder desde el CRM. Contesta en Meta Business Suite.']) : null,
       !directo && c.canal === 'whatsapp' ? el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), 'WhatsApp no está conectado al CRM: al enviar se abre tu WhatsApp con el mensaje listo. Conéctalo en Ajustes → Integraciones.']) : null,
+      c.no_molestar ? el('div', { class: 'wa-aviso' }, [A.icon('i-alert', 'icon-sm'), el('span', { text: 'Pidió BAJA: no recibe avisos automáticos ni campañas. Tú sí puedes contestarle aquí. ' }),
+        el('button', { type: 'button', class: 'link-btn', text: 'Volver a activar', onclick: async function () {
+          if (!confirm('¿Volver a enviarle avisos automáticos? Hazlo solo si el cliente te lo pidió.')) return;
+          var u = await sb.from('conversaciones').update({ no_molestar: false, no_molestar_at: null }).eq('id', c.id);
+          if (u.error) { A.toast('No se pudo cambiar.', 'error'); return; }
+          c.no_molestar = false; this.closest('.wa-aviso').remove(); A.toast('Avisos automáticos activados de nuevo.');
+        } })]) : null,
       menu, previa, archivo,
       el('div', { class: 'chat-esc' }, [
         el('button', { type: 'button', class: 'wa-ib wa-ib-menu', 'aria-label': 'Emojis', title: 'Emojis', onclick: function () { abrirMenu('emoji'); } }, [el('span', { class: 'wa-emo-ic', text: '🙂' })]),
@@ -913,7 +920,7 @@
       var futuro = m.programado_para > ahora;
       card.appendChild(el('div', { class: 'qrow' + (futuro ? ' later' : '') }, [
         el('div', { class: 'qrow-b' }, [
-          el('div', null, [el('span', { class: 'chip-s', text: TIPOS[m.tipo] }), ' ', el('b', { text: m.nombre || m.telefono }), el('span', { class: 'muted', text: ' · ' + (futuro ? 'programado ' + A.fecha(m.programado_para, true) : A.hace(m.created_at)) })]),
+          el('div', null, [el('span', { class: 'chip-s', text: TIPOS[m.tipo] || m.tipo }), ' ', el('b', { text: m.nombre || m.telefono }), el('span', { class: 'muted', text: ' · ' + (futuro ? 'programado ' + A.fecha(m.programado_para, true) : A.hace(m.created_at)) })]),
           el('p', { text: m.texto }),
           m.error ? el('p', { class: 'muted', style: 'color:var(--danger,#b4472f);font-size:12.5px', text: 'No se pudo enviar (' + m.intentos + ' intento' + (m.intentos === 1 ? '' : 's') + '): ' + m.error }) : null
         ]),
@@ -973,12 +980,50 @@
     ['fuera_horario', 'Respuesta fuera de horario', 'Se envía sola cuando alguien escribe fuera de tu horario o cuando la activas porque no puedes contestar.', []],
     ['aviso_etapa', 'Aviso de cambio de etapa', 'Cuando mueves un caso de etapa, se prepara un aviso para el cliente.', ['nombre', 'servicio', 'etapa']],
     ['recordatorio_documentos', 'Recordatorio de documentos', 'Si a un caso le faltan documentos de su lista (o lleva más de 3 días esperando), se prepara un recordatorio semanal con lo que falta.', ['nombre', 'servicio', 'faltan', 'link_portal']],
-    ['recordatorio_pago', 'Recordatorio de pago', '2 días antes de cada cobro mensual.', ['nombre', 'monto', 'servicio', 'fecha']],
+    ['recordatorio_pago', 'Recordatorio de pago', 'Antes del día de pago y el mismo día, con el enlace para pagar. Sale para facturas pendientes y cobros mensuales que no se cobran solos con tarjeta. Antes de enviarlo se revisa que siga sin pagar.', ['nombre', 'monto', 'concepto', 'cuando', 'fecha', 'link_pago', 'numero']],
+    ['formulario_incompleto', 'Formulario incompleto', 'Si alguien envía el Formulario de Inicio sin SSN, ID o licencia, comprobante de domicilio o empleo, se le pide solo lo que falta con su enlace personal y te queda una tarea. Cuando lo completa, la tarea cambia a «Revisar documentos».', ['nombre', 'faltan', 'link_completar']],
+    ['resumen_ronda', 'Aviso mensual de la ronda', 'Una vez al mes, a cada cliente de reparación de crédito con el caso abierto: en qué ronda va y qué estamos haciendo. Nunca promete resultados.', ['nombre', 'ronda', 'estado', 'mes']],
+    ['baja', 'Confirmación de BAJA', 'Si alguien responde BAJA, STOP o «no me escriban», deja de recibir mensajes automáticos y se le confirma con este texto. Si responde ALTA, vuelve a recibirlos. Tú siempre puedes escribirle desde el chat si él te escribe.', []],
     ['recordatorio_cita', 'Recordatorio de cita', 'Un día antes de cada cita.', ['nombre', 'fecha', 'hora']],
     ['resena', 'Pedir reseña de Google', 'Un día después de terminar un caso.', ['nombre', 'link_resena']],
     ['franchise_tax', 'Aviso de Franchise Tax', 'El 1 de abril, a los clientes con LLC.', ['nombre']],
     ['seguimiento', 'Seguimiento de prospectos', 'Si un prospecto deja de escribir o alguien llena un formulario y no se vuelve cliente, te creo una tarea esos días con este mensaje listo para copiar. Si vuelve a escribir, el conteo empieza de nuevo.', ['nombre', 'servicio']]
   ];
+  // Opciones extra por automatización: [clave, etiqueta, tipo, opciones de la lista]
+  var OPC = {
+    recordatorio_pago: { campos: [
+      ['dias_antes', 'Primer aviso', 'num', [['1', '1 día antes'], ['2', '2 días antes'], ['3', '3 días antes'], ['5', '5 días antes'], ['7', '7 días antes']]],
+      ['dia_del_pago', 'El día del pago', 'bool', [['true', 'Sí, otro aviso'], ['false', 'No']]],
+      ['solos', 'Se envía', 'bool', [['true', 'Solo, sin aprobar'], ['false', 'Después de que lo apruebes']]]
+    ], correo: true },
+    formulario_incompleto: { campos: [
+      ['cada_dias', 'Volver a pedir cada', 'num', [['2', '2 días'], ['3', '3 días'], ['5', '5 días'], ['7', '7 días']]],
+      ['maximo', 'Cuántas veces como máximo', 'num', [['1', '1 vez'], ['2', '2 veces'], ['3', '3 veces'], ['5', '5 veces']]]
+    ], correo: true },
+    resumen_ronda: { campos: [], correo: true }
+  };
+  function opciones(k, c) {
+    var def = OPC[k];
+    var fila = el('div', { class: 'bot-fila', style: 'margin-top:10px' }, def.campos.map(function (f) {
+      var s2 = el('select', { class: 'input sm', 'data-o': f[0], 'data-t': f[2] }, f[3].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+      var v = c[f[0]];
+      if (v != null) s2.value = String(v);
+      if (s2.selectedIndex < 0 || (v != null && s2.value !== String(v))) { s2.appendChild(el('option', { value: String(v), text: String(v) })); s2.value = String(v); }
+      return el('label', {}, [el('span', { text: f[1] }), s2]);
+    }));
+    var partes = [def.campos.length ? fila : null];
+    if (def.correo) {
+      var on = el('input', { type: 'checkbox', 'data-o': 'correo', 'data-t': 'bool' }); on.checked = c.correo !== false;
+      var asunto = el('input', { class: 'input sm', 'data-o': 'asunto', 'data-t': 'text', maxlength: 150 }); asunto.value = c.asunto || '';
+      var cuerpo = el('textarea', { class: 'input', 'data-o': 'texto_correo', 'data-t': 'text', maxlength: 3000, style: 'min-height:120px' }); cuerpo.value = c.texto_correo || '';
+      partes.push(el('label', { class: 'bot-op', style: 'margin-top:10px' }, [el('span', { class: 'switch' }, [on, el('span')]), el('span', {}, [el('b', { text: 'También por correo' }), el('small', { class: 'muted', text: 'Sale desde Gmail con un botón. Si no hay Gmail conectado, espera en Correos.' })])]));
+      partes.push(el('details', { class: 'auto-mail' }, [el('summary', { text: 'Texto del correo' }),
+        el('label', { class: 'bot-instr' }, [el('span', { text: 'Asunto' }), asunto]),
+        el('label', { class: 'bot-instr' }, [el('span', { text: 'Mensaje' }), cuerpo])]));
+    }
+    return el('div', {}, partes);
+  }
+
   /* ---------- Asistente virtual de WhatsApp ---------- */
   async function tarjetaBot(integ) {
     var r = await sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle();
@@ -1074,6 +1119,7 @@
       var on = el('input', { type: 'checkbox' }); on.checked = !!c.activo;
       var ta = el('textarea', { class: 'input', maxlength: 1000, style: 'min-height:96px' }); ta.value = c.mensaje || '';
       var extra = null;
+      if (OPC[a[0]]) extra = opciones(a[0], c);
       if (a[0] === 'seguimiento') {
         extra = el('label', { class: 'seg-dias' }, [el('span', { text: 'Días después del último mensaje' }), el('input', { class: 'input sm', 'data-dias': '1', value: (c.dias || [2, 5, 7]).join(', '), placeholder: '2, 5, 7' })]);
       }
@@ -1092,7 +1138,7 @@
         extra
       ]));
       on.addEventListener('change', guardar); ta.addEventListener('change', guardar);
-      if (extra) (extra.tagName === 'INPUT' ? [extra] : extra.querySelectorAll('input')).forEach(function (i) { i.addEventListener('change', guardar); });
+      if (extra) (extra.tagName === 'INPUT' ? [extra] : extra.querySelectorAll('input, select, textarea')).forEach(function (i) { i.addEventListener('change', guardar); });
     });
     async function guardar() {
       var n = Object.assign({}, cfg, { envio_automatico: envio.checked });
@@ -1100,6 +1146,10 @@
         var k = card.dataset.k, o = Object.assign({}, n[k] || {});
         o.activo = card.querySelector('.switch input').checked;
         o.mensaje = card.querySelector('textarea').value;
+        card.querySelectorAll('[data-o]').forEach(function (i) {
+          var t = i.dataset.t;
+          o[i.dataset.o] = t === 'bool' ? (i.type === 'checkbox' ? i.checked : i.value === 'true') : t === 'num' ? Number(i.value) : i.value;
+        });
         if (k === 'seguimiento') {
           var dd = (card.querySelector('[data-dias]').value.match(/\d+/g) || []).map(Number).filter(function (x) { return x >= 1 && x <= 60; });
           o.dias = dd.filter(function (x, i) { return dd.indexOf(x) === i; }).sort(function (x, y) { return x - y; }).slice(0, 6);

@@ -2022,3 +2022,12 @@ span.ml-adj-b { cursor: default; }
   .ml-m.sale { align-self: stretch; }
   .ml-resp-t { min-height: 52px; }
 }
+.auto-mail { margin-top: 10px; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.auto-mail summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.auto-mail[open] summary { margin-bottom: 8px; }
+.auto-mail .bot-instr + .bot-instr { margin-top: 8px; }
+.falta-sec { border: 1px solid #f0d9b5; background: #fdf7ee; border-radius: 14px; padding: 14px 16px; }
+.falta-l { margin: 4px 0 0 18px; padding: 0; font-size: 14px; }
+.falta-l li { margin: 2px 0; }
+.falta-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #fdf0dc; color: #9a5b12; font-size: 11px; font-weight: 700; }
+.falta-l li { list-style: disc; }

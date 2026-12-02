@@ -19,7 +19,7 @@
     ['Portal del cliente', 'Tus clientes ven su avance, suben documentos y firman.', true, 'i-lock'],
     ['Citas en línea', 'Reservas en avamultiservices.com/citas con recordatorio.', true, 'i-clock']
   ];
-  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente', google: 'Google', gmail: 'Gmail', bot: 'Asistente virtual de WhatsApp', llamadas: 'Llamadas' };
+  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente', google: 'Google', gmail: 'Gmail', bot: 'Asistente virtual de WhatsApp', llamadas: 'Llamadas', formulario: 'Formulario de inicio' };
 
   /* ---------- WhatsApp por WAHA: estado del número y QR para vincularlo ---------- */
   var EST_WAHA = { WORKING: ['completado', 'Conectado'], SCAN_QR_CODE: ['pendiente', 'Esperando QR'], STARTING: ['pendiente', 'Iniciando…'],
@@ -375,7 +375,7 @@
         intCard.appendChild(el('h3', { class: 't', style: 'margin-top:18px', text: 'Actividad reciente' }));
         ev.data.forEach(function (e) {
           intCard.appendChild(el('div', { class: 'muted', style: 'display:flex;gap:8px;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);font-size:13px' }, [
-            el('span', { text: (e.ok ? '✓ ' : '✕ ') + FUENTES[e.fuente] + ' · ' + e.tipo.replace(/_/g, ' ') + (e.detalle ? ' · ' + e.detalle : '') }), el('span', { style: 'flex:none', text: A.hace(e.created_at) })]));
+            el('span', { text: (e.ok ? '✓ ' : '✕ ') + (FUENTES[e.fuente] || e.fuente) + ' · ' + e.tipo.replace(/_/g, ' ') + (e.detalle ? ' · ' + e.detalle : '') }), el('span', { style: 'flex:none', text: A.hace(e.created_at) })]));
         });
       }
 
