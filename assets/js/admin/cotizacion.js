@@ -12,7 +12,7 @@
 
   /* ---------- Sección en el caso de crédito ---------- */
   A.seccionCotizacion = async function (k, rep, recargar) {
-    var r = await sb.from('cotizaciones').select('id,token,estado,precio,vence,created_at,aceptada_at,aceptada_nombre').eq('cliente_id', k.cliente_id).order('created_at', { ascending: false }).limit(5);
+    var r = await sb.from('cotizaciones').select('id,token,estado,precio,vence,created_at,aceptada_at,aceptada_nombre,oportunidad_id,vista_at,vistas').eq('cliente_id', k.cliente_id).order('created_at', { ascending: false }).limit(5);
     var lista = r.data || [];
     var caja = el('div', { class: 'cot-box' }, [el('div', { class: 'cot-h' }, [el('div', null, [el('b', { text: 'Análisis y cotización' }),
       el('div', { class: 'muted', text: 'Arma el análisis del reporte con tu propuesta y mándale el enlace al cliente: lo ve en su celular y la acepta ahí mismo.' })]),
@@ -21,10 +21,12 @@
       var e = EST_COT[q.estado] || ['pendiente', q.estado];
       caja.appendChild(el('div', { class: 'cot-i' }, [
         el('div', null, [el('b', { text: (q.precio != null ? A.dinero(q.precio) : 'Sin precio') + ' · ' + A.fecha(q.created_at.slice(0, 10)) }),
-          el('div', { class: 'muted', text: q.estado === 'aceptada' ? 'Aceptada por ' + (q.aceptada_nombre || 'el cliente') + ' el ' + A.fecha(q.aceptada_at.slice(0, 10)) : q.vence ? 'Válida hasta el ' + A.fecha(q.vence) : '' })]),
+          el('div', { class: 'muted', text: q.estado === 'aceptada' ? 'Aceptada por ' + (q.aceptada_nombre || 'el cliente') + ' el ' + A.fecha(q.aceptada_at.slice(0, 10)) : q.vence ? 'Válida hasta el ' + A.fecha(q.vence) : '' }),
+          q.estado !== 'aceptada' && q.estado !== 'anulada' ? el('div', { class: 'cot-vista' + (q.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'),
+            el('span', { text: q.vistas ? 'La abrió ' + (q.vistas === 1 ? '1 vez' : q.vistas + ' veces') + ' · primera vez ' + A.hace(q.vista_at) : 'Aún no la abre' })]) : null]),
         el('span', { class: 'pill ' + e[0], text: e[1] }),
         el('div', { class: 'disp-act' }, [
-          el('a', { class: 'mini-btn', href: urlCot(q), target: '_blank', rel: 'noopener', text: 'Ver' }),
+          el('a', { class: 'mini-btn', href: urlCot(q) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
           q.estado === 'enviada' ? el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar(k, q); } }) : null,
           q.estado === 'enviada' ? el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
             if (!confirm('¿Anular esta cotización? El enlace dejará de funcionar.')) return;
@@ -102,19 +104,29 @@
   }
 
   async function enviar(k, q) {
-    var c = await sb.from('clientes').select('nombre,telefono,email').eq('id', k.cliente_id).single();
-    var cli = c.data || {}, url = urlCot(q);
+    var res = await Promise.all([sb.from('clientes').select('nombre,telefono,email').eq('id', k.cliente_id).single(), A.integraciones()]);
+    var cli = res[0].data || {}, gmail = !!res[1].gmail, url = urlCot(q);
+    var nombre = String(cli.nombre || '').split(' ')[0];
     var texto = 'Hola ' + (cli.nombre || '') + ', ya revisé tu reporte de crédito. Aquí tienes tu análisis y la propuesta para trabajar tu crédito: ' + url;
-    A.modal({
+    var asunto = 'Tu análisis de crédito · AVA Multiservices';
+    var cuerpo = 'Hola ' + nombre + ',\n\nYa revisé tu reporte de crédito. Preparé tu análisis con lo que encontré y la propuesta para trabajar tu crédito.\n\nÁbrelo desde tu celular o computadora con el botón de abajo. Si estás de acuerdo, puedes aceptar la propuesta ahí mismo y te enviamos el contrato.\n\nCualquier duda, respóndeme este correo o escríbeme por WhatsApp.';
+    var correoBase = { para: cli.email, asunto: asunto, texto: cuerpo, cliente_id: k.cliente_id, oportunidad_id: q.oportunidad_id || null, clase: 'propuesta', boton: { texto: 'Ver mi análisis y propuesta', url: url }, titulo: 'Enviar la propuesta por correo' };
+    var m = A.modal({
       titulo: 'Enviar análisis y cotización', ok: 'Listo', campos: [], guardar: function () { return true; },
       extra: el('div', null, [
-        el('p', { class: 'muted', style: 'margin-bottom:10px', text: 'El cliente abre el enlace, ve su análisis y acepta la propuesta ahí mismo. Al aceptarla te llega una tarea para enviarle el contrato.' }),
+        el('p', { class: 'muted', style: 'margin-bottom:10px', text: 'El cliente abre el enlace, ve su análisis y acepta la propuesta ahí mismo. Al aceptarla te llega una tarea para enviarle el contrato. Aquí verás cuándo la abrió.' }),
         el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, [
-          cli.telefono ? el('a', { class: 'btn btn-dark btn-sm', href: A.wa(cli.telefono, texto), target: '_blank', rel: 'noopener' }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: 'Enviar por WhatsApp' })]) : null,
-          cli.email ? el('a', { class: 'btn btn-ghost btn-sm', href: 'mailto:' + encodeURIComponent(cli.email) + '?subject=' + encodeURIComponent('Tu análisis de crédito · AVA Multiservices') + '&body=' + encodeURIComponent(texto + '\n\nAVA Multiservices') }, [A.icon('i-mail', 'icon-sm'), el('span', { text: 'Enviar por correo' })]) : null,
+          // Un solo clic: WhatsApp con el mensaje listo y el correo con el botón sale desde Gmail
+          cli.telefono && cli.email && gmail ? el('a', { class: 'btn btn-dark btn-sm', href: A.wa(cli.telefono, texto), target: '_blank', rel: 'noopener', onclick: function () {
+            A.correoDirecto(correoBase).then(function (r) { A.toast(r.ok ? 'Propuesta enviada por correo a ' + cli.email + '.' : 'WhatsApp listo, pero el correo no salió: ' + (r.error || ''), r.ok ? 'ok' : 'error'); });
+            setTimeout(function () { m.cerrar(); }, 300);
+          } }, [A.icon('i-send', 'icon-sm'), el('span', { text: 'Enviar por WhatsApp y correo' })]) : null,
+          cli.telefono ? el('a', { class: 'btn btn-sm ' + (cli.email && gmail ? 'btn-ghost' : 'btn-dark'), href: A.wa(cli.telefono, texto), target: '_blank', rel: 'noopener' }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: cli.email && gmail ? 'Solo WhatsApp' : 'Enviar por WhatsApp' })]) : null,
+          cli.email ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { m.cerrar(); A.correo(correoBase); } }, [A.icon('i-mail', 'icon-sm'), el('span', { text: cli.telefono && gmail ? 'Solo correo' : 'Enviar por correo' })]) : null,
           el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Copiar enlace', onclick: function () { navigator.clipboard.writeText(url).then(function () { A.toast('Enlace copiado.'); }); } }),
-          el('a', { class: 'btn btn-ghost btn-sm', href: url, target: '_blank', rel: 'noopener', text: 'Ver como cliente' })
-        ])
+          el('a', { class: 'btn btn-ghost btn-sm', href: url + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver como cliente' })
+        ]),
+        !cli.email ? el('p', { class: 'muted', style: 'margin-top:10px;font-size:12.5px', text: 'El cliente no tiene correo en su ficha. Agrégalo para enviarle la propuesta también por correo.' }) : null
       ])
     });
   }

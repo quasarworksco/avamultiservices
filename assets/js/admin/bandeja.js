@@ -68,9 +68,13 @@
     if (!A.puede('mensajes')) return;
     var r = await Promise.all([
       sb.from('conversaciones').select('no_leidos').gt('no_leidos', 0),
-      sb.from('cola_mensajes').select('id', { count: 'exact', head: true }).eq('estado', 'pendiente').lte('programado_para', new Date().toISOString())
+      sb.from('cola_mensajes').select('id', { count: 'exact', head: true }).eq('estado', 'pendiente').lte('programado_para', new Date().toISOString()),
+      sb.from('correos').select('id', { count: 'exact', head: true }).eq('direccion', 'entrante').eq('leido', false)
     ]);
-    var n = (r[0].data || []).reduce(function (a, x) { return a + x.no_leidos; }, 0) + (r[1].count || 0);
+    A.correosSinLeer = r[2].count || 0;
+    var n = (r[0].data || []).reduce(function (a, x) { return a + x.no_leidos; }, 0) + (r[1].count || 0) + A.correosSinLeer;
+    var tc = document.getElementById('tab-correos-n');
+    if (tc) tc.textContent = A.correosSinLeer ? String(A.correosSinLeer) : '';
     var b = document.getElementById('count-ban');
     if (b) b.textContent = n ? n : '';
     document.title = (n ? '(' + n + ') ' : '') + document.title.replace(/^\(\d+\) /, '');
@@ -171,12 +175,14 @@
 
   function pintarTabs() {
     ui.tabs.innerHTML = '';
-    [['chats', 'Conversaciones'], ['cola', 'Por enviar'], ['rapidas', 'Respuestas rápidas'], ['auto', 'Automatizaciones']].forEach(function (t) {
+    [['chats', 'Conversaciones'], ['correos', 'Correos'], ['cola', 'Por enviar'], ['rapidas', 'Respuestas rápidas'], ['auto', 'Automatizaciones']].forEach(function (t) {
       if (t[0] === 'auto' && !A.puede('equipo')) return;
-      ui.tabs.appendChild(el('button', { type: 'button', class: 'tab' + (st.tab === t[0] ? ' on' : ''), onclick: function () { st.tab = t[0]; history.replaceState(null, '', '#/bandeja/' + t[0]); pintarTabs(); } }, [t[1]]));
+      ui.tabs.appendChild(el('button', { type: 'button', class: 'tab' + (st.tab === t[0] ? ' on' : ''), onclick: function () { st.tab = t[0]; history.replaceState(null, '', '#/bandeja/' + t[0]); pintarTabs(); } },
+        [t[1], t[0] === 'correos' ? el('span', { class: 'n', id: 'tab-correos-n', text: A.correosSinLeer ? String(A.correosSinLeer) : '' }) : null]));
     });
     ui.body.innerHTML = ''; ui.acts.innerHTML = '';
-    ({ chats: chats, cola: cola, rapidas: rapidas, auto: auto })[st.tab](ui.body);
+    if (st.tab === 'correos') A.panelCorreos(ui.body, ui.acts);
+    else ({ chats: chats, cola: cola, rapidas: rapidas, auto: auto })[st.tab] ? ({ chats: chats, cola: cola, rapidas: rapidas, auto: auto })[st.tab](ui.body) : chats(ui.body);
     A.contarBandeja();
   }
 

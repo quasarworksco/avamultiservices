@@ -72,7 +72,9 @@
     var asunto = 'Factura #' + x.numero + ' · AVA Multiservices';
     var cuerpo = 'Hola ' + (c.nombre || '') + ',\n\nGracias por tu pago de ' + A.dinero(x.monto) + ' (' + concepto + ').\nAquí puedes ver y descargar tu factura #' + x.numero + ':\n' + url + '\n\nAVA Multiservices';
     acciones.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', title: c.telefono ? 'Abre WhatsApp con el mensaje listo' : 'El cliente no tiene teléfono: se copia el enlace', onclick: function () { A.enviarRecibo(x, c); } }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: 'Enviar por WhatsApp' })]));
-    if (c.email) acciones.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: 'mailto:' + encodeURIComponent(c.email) + '?subject=' + encodeURIComponent(asunto) + '&body=' + encodeURIComponent(cuerpo) }, [A.icon('i-mail', 'icon-sm'), el('span', { text: 'Enviar por correo' })]));
+    if (c.email) acciones.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () {
+      A.correo({ para: c.email, asunto: asunto, texto: cuerpo.replace(/\n\nAVA Multiservices$/, '').replace('\n' + url, ''), cliente_id: x.cliente_id || c.id || null, clase: 'recibo', boton: { texto: 'Ver mi factura', url: url }, titulo: 'Enviar la factura por correo' });
+    } }, [A.icon('i-mail', 'icon-sm'), el('span', { text: 'Enviar por correo' })]));
     acciones.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { navigator.clipboard.writeText(url).then(function () { A.toast('Enlace de la factura copiado.'); }, function () { A.toast('No se pudo copiar.', 'error'); }); } }, [el('span', { text: 'Copiar enlace' })]));
     acciones.appendChild(el('a', { class: 'btn btn-ghost btn-sm', href: url, target: '_blank', rel: 'noopener', title: 'Abre la factura para descargarla en PDF o imprimirla' }, [el('span', { text: 'PDF / Imprimir' })]));
     if (o.editar) acciones.appendChild(el('button', { class: 'link-btn fac-editar', type: 'button', text: 'Editar pago', onclick: function () { cerrar(); o.editar(p); } }));
