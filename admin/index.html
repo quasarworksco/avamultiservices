@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Manrope:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="../assets/css/styles.css?v=20261030b">
-  <link rel="stylesheet" href="../assets/css/admin.css?v=20261202c">
+  <link rel="stylesheet" href="../assets/css/admin.css?v=20261202d">
 <script>try{document.documentElement.setAttribute("data-tema",localStorage.getItem("ava_tema")||"calido")}catch(e){}</script>
 </head>
 <body>
@@ -66,6 +66,9 @@
 <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></symbol>
 <symbol id="i-send" viewBox="0 0 24 24"><path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.63l-19 6.5a.5.5 0 0 0-.02.93l7.93 3.18a2 2 0 0 1 1.11 1.11z"/><path d="m21.85 2.15-10.94 10.94"/></symbol>
 <symbol id="i-clip" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
 <symbol id="i-lupa" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
 <symbol id="i-cash" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/></symbol>
 <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
@@ -129,7 +132,7 @@
 
 <!-- Panel -->
 <div id="view-panel" class="app" hidden>
-  <aside class="side" aria-label="Menú del panel">
+  <aside class="side" id="menu-lateral" aria-label="Menú del panel">
     <a href="../" class="brand" aria-label="AVA Multiservices">
       <img class="brand-logo" src="../assets/img/logo-light.svg" alt="AVA" width="72" height="34"><span class="brand-divider"></span><span class="brand-sub">Panel<br>CRM</span>
     </a>
@@ -166,16 +169,22 @@
   </aside>
 
   <div>
-    <div class="mtop">
-      <img src="../assets/img/logo.svg" alt="AVA" width="60" height="28">
-      <span style="flex:1"></span>
-      <button class="icon-btn" type="button" data-buscar aria-label="Buscar"><svg class="icon icon-sm"><use href="#i-lupa"/></svg></button>
-      <button class="icon-btn" type="button" data-apariencia aria-label="Apariencia: colores y decoración"><svg class="icon icon-sm"><use href="#i-palette"/></svg></button>
-      <button class="icon-btn" data-mi-clave aria-label="Cambiar mi contraseña"><svg class="icon icon-sm"><use href="#i-lock"/></svg></button>
-      <button class="icon-btn" data-logout aria-label="Cerrar sesión"><svg class="icon icon-sm"><use href="#i-logout"/></svg></button>
-    </div>
+    <header class="mtop">
+      <button class="icon-btn mtop-menu" type="button" data-menu aria-label="Abrir menú" aria-controls="menu-lateral" aria-expanded="false"><svg class="icon icon-sm"><use href="#i-menu"/></svg></button>
+      <a href="#/inicio" class="mtop-brand" aria-label="AVA Multiservices · Inicio"><img src="../assets/img/logo.svg" alt="AVA" width="60" height="28"><span class="mtop-sub">Panel CRM</span></a>
+      <button class="mtop-search" type="button" data-buscar><svg class="icon icon-sm"><use href="#i-lupa"/></svg><span>Buscar clientes, casos, recibos…</span><kbd>Ctrl K</kbd></button>
+      <span class="mtop-sp"></span>
+      <button class="icon-btn mtop-lupa" type="button" data-buscar aria-label="Buscar"><svg class="icon icon-sm"><use href="#i-lupa"/></svg></button>
+      <button class="icon-btn" type="button" data-apariencia aria-label="Apariencia: colores y decoración" title="Colores y decoración"><svg class="icon icon-sm"><use href="#i-palette"/></svg></button>
+      <div class="mtop-yo"><span class="avatar" data-me-ini></span><span class="mtop-who"><b data-me-name></b><small data-me-rol></small></span></div>
+      <button class="icon-btn" data-mi-clave aria-label="Cambiar mi contraseña" title="Cambiar mi contraseña"><svg class="icon icon-sm"><use href="#i-lock"/></svg></button>
+      <button class="icon-btn" data-logout aria-label="Cerrar sesión" title="Cerrar sesión"><svg class="icon icon-sm"><use href="#i-logout"/></svg></button>
+    </header>
     <main class="main" id="main"></main>
   </div>
+  <div class="side-bg" data-menu-cerrar hidden></div>
+  <nav class="dock" id="dock" aria-label="Secciones del panel"></nav>
+  <div class="dock-pop" id="dock-pop" role="menu" hidden></div>
 </div>
 
 <!-- Panel lateral de detalle -->
@@ -190,7 +199,7 @@
 </aside>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.js"></script>
-<script src="../assets/js/admin/core.js?v=20261202c"></script>
+<script src="../assets/js/admin/core.js?v=20261202d"></script>
 <script src="../assets/js/admin/buscar.js?v=20261030b"></script>
 <script src="../assets/js/admin/inicio.js?v=20261030b"></script>
 <script src="../assets/js/admin/solicitudes.js?v=20261030b"></script>
@@ -220,7 +229,8 @@
 <script src="../assets/js/admin/correos.js?v=20261202c"></script>
 <script src="../assets/js/admin/bandeja.js?v=20261202c"></script>
 <script src="../assets/js/admin/llamadas.js?v=20261030b"></script>
-<script src="../assets/js/admin/apariencia.js?v=20261127a"></script>
+<script src="../assets/js/admin/apariencia.js?v=20261202d"></script>
+<script src="../assets/js/admin/dock.js?v=20261202d"></script>
 <script src="../assets/js/admin/anuncios.js?v=20261127a"></script>
 <script src="../assets/js/admin/asistente.js?v=20261130b"></script>
 <script src="../assets/js/admin/campanas.js?v=20261030b"></script>

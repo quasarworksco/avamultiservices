@@ -46,16 +46,11 @@
     document.querySelectorAll('.deco-capa, .deco-banda').forEach(function (n) { n.remove(); });
     if (!d || !DECOS[d]) return;
     var x = DECOS[d];
-    // Banda con el saludo debajo del logo
-    var marca = document.querySelector('.side .brand');
-    if (marca) marca.insertAdjacentElement('afterend', el('div', { class: 'deco-banda', title: x[0] }, [
-      d === 'navidad' ? el('span', { class: 'deco-luces', 'aria-hidden': 'true' }, [0, 1, 2, 3, 4, 5, 6, 7].map(function () { return el('i'); })) : null,
-      el('span', { class: 'deco-txt' }, [el('span', { 'aria-hidden': 'true', text: x[1] + ' ' }), x[2]])
-    ]));
+    // La temporada se nota en los colores del panel (admin.css → [data-deco]); ya no hay franja con luces
     // Partículas que caen (nieve, hojas…). Se pueden apagar y no salen si la persona pidió menos movimiento
     if (leer('ava_deco_anim', '1') !== '1' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     var capa = el('div', { class: 'deco-capa', 'aria-hidden': 'true' });
-    for (var i = 0; i < 18; i++) {
+    for (var i = 0; i < 14; i++) {
       var s = el('span', { text: x[3][i % x[3].length] });
       s.style.left = (Math.random() * 100).toFixed(1) + '%';
       s.style.fontSize = (10 + Math.random() * 12).toFixed(0) + 'px';
