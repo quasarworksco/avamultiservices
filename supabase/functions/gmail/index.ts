@@ -76,27 +76,76 @@ const cabecera = (t: string) => /^[\x20-\x7e]*$/.test(t) ? t : '=?UTF-8?B?' + b6
 const lineas76 = (s: string) => s.replace(/.{1,76}/g, '$&\r\n');
 const esc = (t: string) => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function textoAHtml(t: string) {
-  return esc(t).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1" style="color:#7a5c3e">$1</a>').replace(/\r?\n/g, '<br>');
+  return esc(t).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1" style="color:#736251;text-decoration:underline">$1</a>').replace(/\r?\n/g, '<br>');
 }
-// Diseño de AVA: sencillo, legible en el celular y en cualquier programa de correo
-function plantillaHtml(cuerpo: string, firma: string, boton?: { texto: string; url: string } | null) {
-  const btn = boton && /^https:\/\//.test(boton.url) ? `<tr><td style="padding:8px 32px 24px"><a href="${esc(boton.url)}" style="display:inline-block;background:#2a2622;color:#ffffff;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px;font-size:15px">${esc(boton.texto)}</a></td></tr>` : '';
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
-<body style="margin:0;padding:0;background:#f4f1ec"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f1ec;padding:24px 12px"><tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:18px;overflow:hidden;font-family:Helvetica,Arial,sans-serif;color:#2a2622">
-<tr><td style="padding:22px 32px;border-bottom:1px solid #eee7de"><span style="font-family:Georgia,serif;font-size:22px;letter-spacing:.5px;color:#2a2622">AVA</span><span style="font-size:10px;letter-spacing:3px;color:#9a7b5b;margin-left:10px">MULTISERVICES</span></td></tr>
-<tr><td style="padding:26px 32px 18px;font-size:15px;line-height:1.6">${textoAHtml(cuerpo)}</td></tr>
+// Avisos automáticos: llevan pie para darse de baja (Gmail y Outlook lo premian)
+const AUTOMATICOS = ['pipeline', 'cobro', 'formulario', 'ronda'];
+const KICKER: Record<string, string> = { cobro: 'Recordatorio de pago', formulario: 'Tu formulario', ronda: 'Avance de tu proceso', factura: 'Factura', recibo: 'Recibo de pago', propuesta: 'Propuesta' };
+const LOGO = SITIO + '/assets/img/correo/logo-correo.png';
+const F_TXT = "font-family:Arial,Helvetica,sans-serif";
+const F_SERIF = "font-family:Georgia,'Times New Roman',serif";
+// Párrafos (línea en blanco), listas con «•» o «-» y saltos de línea simples
+function cuerpoHtml(t: string) {
+  return String(t || '').replace(/\r/g, '').trim().split(/\n{2,}/).map((bloque) => {
+    const L = bloque.split('\n');
+    if (L.every((l) => /^\s*[•\-–]\s+/.test(l))) {
+      return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px">${L.map((l) => `<tr><td valign="top" style="padding:3px 10px 3px 0;color:#736251;font-size:15px;line-height:1.6">&#9679;</td><td style="padding:3px 0;${F_TXT};font-size:15.5px;line-height:1.6;color:#45433f">${textoAHtml(l.replace(/^\s*[•\-–]\s+/, ''))}</td></tr>`).join('')}</table>`;
+    }
+    return `<p style="margin:0 0 18px;${F_TXT};font-size:15.5px;line-height:1.65;color:#45433f">${textoAHtml(bloque)}</p>`;
+  }).join('');
+}
+// Texto de vista previa en la bandeja (lo que se ve junto al asunto)
+function vistaPrevia(t: string) {
+  const L = String(t || '').replace(/\r/g, '').split('\n').map((x) => x.trim()).filter(Boolean);
+  if (L.length > 1 && /^(hola|buen[oa]s|estimad[oa])\b/i.test(L[0])) L.shift();
+  return L.join(' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').slice(0, 120);
+}
+function firmaHtml(firma: string) {
+  const L = String(firma || 'AVA Multiservices').replace(/\r/g, '').split('\n').filter((x) => x.trim());
+  const [nombre, ...resto] = L;
+  return `<p style="margin:0;${F_SERIF};font-size:19px;color:#2a2a2a">${esc(nombre)}</p>` +
+    (resto.length ? `<p style="margin:4px 0 0;${F_TXT};font-size:13px;line-height:1.6;color:#6e6a63">${resto.map(textoAHtml).join('<br>')}</p>` : '');
+}
+function pieTexto(tipo?: string) {
+  return AUTOMATICOS.includes(String(tipo)) ? '\n\n—\nRecibes este aviso porque tienes un trámite con AVA Multiservices. Si prefieres no recibir estos avisos por correo, responde a este mensaje con la palabra BAJA.' : '';
+}
+// Diseño de AVA: el mismo de los correos del portal. Legible en el celular, en modo oscuro y en cualquier programa de correo
+function plantillaHtml(cuerpo: string, firma: string, boton?: { texto: string; url: string } | null, tipo?: string) {
+  const kicker = KICKER[String(tipo)] || '';
+  const auto = AUTOMATICOS.includes(String(tipo));
+  const btn = boton && /^https:\/\//.test(boton.url) ? `<tr><td style="padding:4px 36px 8px"><table role="presentation" cellpadding="0" cellspacing="0"><tr><td bgcolor="#2a2a2a" style="border-radius:999px">
+<a href="${esc(boton.url)}" style="display:inline-block;padding:15px 30px;${F_TXT};font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:999px">${esc(boton.texto)} &rarr;</a></td></tr></table>
+<p style="margin:14px 0 0;${F_TXT};font-size:12px;line-height:1.55;color:#8a847c">Si el botón no abre, copia este enlace en tu navegador:<br><a href="${esc(boton.url)}" style="color:#736251;word-break:break-all">${esc(boton.url)}</a></p></td></tr>` : '';
+  const pre = esc(vistaPrevia(cuerpo));
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light"><title>AVA Multiservices</title></head>
+<body style="margin:0;padding:0;background:#f3f2ee;-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f3f2ee;font-size:1px;line-height:1px">${pre}${'&#8199;&#847; '.repeat(40)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f3f2ee" style="background:#f3f2ee"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e2dc;border-radius:20px;overflow:hidden">
+<tr><td bgcolor="#2a2a2a" style="background:#2a2a2a;padding:26px 36px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td valign="middle"><img src="${LOGO}" alt="AVA Multiservices" width="96" style="display:block;border:0;height:auto;${F_SERIF};font-size:24px;color:#ebe6df"></td>
+<td valign="middle" align="right" style="${F_TXT};font-size:9.5px;letter-spacing:3px;text-transform:uppercase;color:#a4a294">Multiservices</td>
+</tr></table></td></tr>
+<tr><td style="padding:34px 36px 8px">
+${kicker ? `<p style="margin:0 0 16px;${F_TXT};font-size:11px;letter-spacing:3px;text-transform:uppercase;font-weight:bold;color:#736251">${esc(kicker)}</p>` : ''}
+${cuerpoHtml(cuerpo)}
+</td></tr>
 ${btn}
-<tr><td style="padding:0 32px 26px;font-size:14px;line-height:1.5;color:#5c544c">${textoAHtml(firma)}</td></tr>
-<tr><td style="padding:14px 32px;background:#faf7f3;font-size:11px;color:#9a8f84;line-height:1.5">AVA Multiservices · Dallas, Texas · <a href="${SITIO}" style="color:#9a8f84">avamultiservices.com</a></td></tr>
+<tr><td style="padding:20px 36px 32px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="border-top:1px solid #ebeae6;padding-top:20px">${firmaHtml(firma)}</td></tr></table></td></tr>
+<tr><td bgcolor="#f3efea" style="background:#f3efea;padding:20px 36px">
+<p style="margin:0;${F_TXT};font-size:12.5px;line-height:1.6;color:#736251"><b>AVA Multiservices</b> · Dallas, Texas<br>WhatsApp <a href="https://wa.me/17868162430" style="color:#736251">(786) 816-2430</a> · <a href="${SITIO}" style="color:#736251">avamultiservices.com</a></p>
+${auto ? `<p style="margin:10px 0 0;${F_TXT};font-size:11.5px;line-height:1.55;color:#9a8f84">Recibes este aviso porque tienes un trámite con nosotros. Si prefieres no recibir estos avisos por correo, responde a este mensaje con la palabra BAJA.</p>` : ''}
+</td></tr>
 </table></td></tr></table></body></html>`;
 }
 type Adjunto = { nombre: string; tipo: string; bytes: Uint8Array };
-function mime(o: { de: string; para: string; cc?: string | null; asunto: string; texto: string; html: string; enRespuesta?: string | null; adjuntos: Adjunto[] }) {
+function mime(o: { de: string; para: string; cc?: string | null; asunto: string; texto: string; html: string; enRespuesta?: string | null; adjuntos: Adjunto[]; baja?: string | null }) {
   const corte = 'ava' + crypto.randomUUID().replace(/-/g, '');
   const alt = 'alt' + crypto.randomUUID().replace(/-/g, '');
   const h = [`From: ${o.de}`, `To: ${o.para}`, o.cc ? `Cc: ${o.cc}` : '', `Subject: ${cabecera(o.asunto)}`, 'MIME-Version: 1.0',
-    o.enRespuesta ? `In-Reply-To: ${o.enRespuesta}` : '', o.enRespuesta ? `References: ${o.enRespuesta}` : ''].filter(Boolean);
+    o.enRespuesta ? `In-Reply-To: ${o.enRespuesta}` : '', o.enRespuesta ? `References: ${o.enRespuesta}` : '',
+    o.baja ? `List-Unsubscribe: <mailto:${o.baja}?subject=BAJA>` : ''].filter(Boolean);
   const partesAlt = [`--${alt}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', lineas76(b64(enc.encode(o.texto))),
     `--${alt}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', lineas76(b64(enc.encode(o.html))), `--${alt}--`].join('\r\n');
   let cuerpo: string;
@@ -165,6 +214,12 @@ async function enviarFila(c: Conexion, id: string) {
     await db.from('correos').update({ estado: 'cancelado', error: motivo }).eq('id', m.id);
     return { ok: false, error: motivo };
   }
+  // Pidió BAJA por correo: los avisos automáticos ya no le salen
+  const auto = AUTOMATICOS.includes(String(m.tipo));
+  if (auto) {
+    const { data: bj } = await db.from('correo_bajas').select('email').eq('email', String(m.para || '').trim().toLowerCase()).maybeSingle();
+    if (bj) { await db.from('correos').update({ estado: 'cancelado', error: 'Pidió no recibir avisos por correo (BAJA)' }).eq('id', m.id); return { ok: false, error: 'Pidió BAJA' }; }
+  }
   const aj = await ajustesCorreo();
   const firma = String(aj.correo.firma || 'AVA Multiservices');
   const remitente = `${cabecera(String(aj.correo.remitente || 'AVA Multiservices'))} <${c.email}>`;
@@ -188,9 +243,9 @@ async function enviarFila(c: Conexion, id: string) {
   }
   const boton = m.boton && typeof m.boton.url === 'string' ? { texto: String(m.boton.texto || 'Abrir'), url: String(m.boton.url) } : null;
   // En la versión de texto plano el botón va como enlace
-  const texto = String(m.texto || '') + (boton && !String(m.texto || '').includes(boton.url) ? '\n\n' + boton.texto + ': ' + boton.url : '') + '\n\n' + firma;
-  const html = m.html || plantillaHtml(String(m.texto || ''), firma, boton);
-  const raw = mime({ de: remitente, para: m.para, cc: m.cc, asunto: m.asunto, texto, html, enRespuesta, adjuntos });
+  const texto = String(m.texto || '') + (boton && !String(m.texto || '').includes(boton.url) ? '\n\n' + boton.texto + ': ' + boton.url : '') + '\n\n' + firma + pieTexto(m.tipo);
+  const html = m.html || plantillaHtml(String(m.texto || ''), firma, boton, m.tipo);
+  const raw = mime({ de: remitente, para: m.para, cc: m.cc, asunto: m.asunto, texto, html, enRespuesta, adjuntos, baja: auto ? c.email : null });
   try {
     const r = await g(c, 'POST', '/messages/send', hilo ? { raw, threadId: hilo } : { raw });
     let mid: string | null = null;
@@ -232,6 +287,13 @@ async function guardarEntrante(c: Conexion, id: string) {
   if (labels.includes('SENT') || labels.includes('DRAFT') || labels.includes('SPAM') || labels.includes('TRASH')) return false;
   const de = correoDe(hdr(m.payload, 'From'));
   if (!de || de === String(c.email || '').toLowerCase()) return false;
+  // «BAJA» por correo (o el botón «Cancelar suscripción» de Gmail): deja de recibir avisos automáticos
+  const asuntoIn = hdr(m.payload, 'Subject').trim(), previa = String(m.snippet || '').trim();
+  if (/^((re|rv|fw|fwd):\s*)*(baja|unsubscribe|stop)\s*$/i.test(asuntoIn) || /^(baja|unsubscribe|stop)[\s.!]*($|(el|on)\s)/i.test(previa)) {
+    const { data: nueva } = await db.from('correo_bajas').upsert({ email: de, origen: 'correo' }, { onConflict: 'email', ignoreDuplicates: true }).select('email');
+    await db.from('correos').update({ estado: 'cancelado', error: 'Pidió no recibir avisos por correo (BAJA)' }).eq('para', de).eq('estado', 'pendiente').in('tipo', AUTOMATICOS);
+    if (nueva?.length) await log('baja', true, de + ' pidió no recibir avisos automáticos por correo.');
+  }
   const deLike = de.replace(/[%_\\]/g, '\\$&');
   // Solo entra al CRM si es parte de una conversación iniciada desde el CRM o si lo manda un cliente o prospecto
   const { data: hilo } = await db.from('correos').select('id,cliente_id,oportunidad_id').eq('thread_id', m.threadId).order('created_at', { ascending: false }).limit(1);
@@ -355,7 +417,7 @@ Deno.serve(async (req) => {
       const texto = limpio(variables(cuerpo, v)), asuntoF = limpio(variables(asunto, v)).replace(/^[,\s]+|[,\s]+$/g, '');
       const boton = b.boton && /^https:\/\//.test(String(b.boton.url || '')) ? { texto: String(b.boton.texto || 'Abrir').slice(0, 60), url: String(b.boton.url).slice(0, 500) } : null;
       const ins = await db.from('correos').insert({ cliente_id: b.cliente_id || null, oportunidad_id: b.oportunidad_id || null, direccion: 'saliente', para: para.join(', '), cc: cc.join(', ') || null,
-        asunto: asuntoF, texto: texto + (boton && !texto.includes(boton.url) ? '\n\n' + boton.texto + ': ' + boton.url : ''), html: plantillaHtml(texto, String(aj.correo.firma || 'AVA Multiservices'), boton),
+        asunto: asuntoF, texto: texto + (boton && !texto.includes(boton.url) ? '\n\n' + boton.texto + ': ' + boton.url : ''), html: plantillaHtml(texto, String(aj.correo.firma || 'AVA Multiservices'), boton, String(b.clase || 'manual')),
         tipo: String(b.clase || 'manual').slice(0, 30), enviado_por: u.user.id, responde_a: b.responde_a || null, adjuntos, estado: 'pendiente' }).select('id').single();
       if (ins.error) return json(req, 200, { error: 'No se pudo guardar el correo.' });
       const r = await enviarFila(c, ins.data.id);
