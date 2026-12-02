@@ -343,6 +343,9 @@
     $('me-name').textContent = me.nombre || me.email;
     $('me-rol').textContent = me.rol === 'admin' ? 'Administradora' : 'Equipo';
     $('me-ini').textContent = iniciales(me.nombre || me.email);
+    document.querySelectorAll('[data-me-name]').forEach(function (n) { n.textContent = (me.nombre || me.email || '').split(' ')[0]; });
+    document.querySelectorAll('[data-me-rol]').forEach(function (n) { n.textContent = me.rol === 'admin' ? 'Administradora' : 'Equipo'; });
+    document.querySelectorAll('[data-me-ini]').forEach(function (n) { n.textContent = iniciales(me.nombre || me.email); });
     document.querySelectorAll('[data-perm]').forEach(function (n) { n.hidden = !puede(n.dataset.perm); });
     show('view-panel');
     navegar();
@@ -453,9 +456,68 @@
     var cont = el('div', { class: 'view' });
     main.appendChild(cont);
     window.scrollTo(0, 0);
+    if (BLOQUEADAS.indexOf(nombre) !== -1 && !pinAbierto()) { pantallaPin(cont, function () { cont.innerHTML = ''; vistas[nombre].render(cont, partes.slice(1)); }); return; }
     vistas[nombre].render(cont, partes.slice(1));
   }
   window.addEventListener('hashchange', navegar);
+
+  /* ---------- Código de 4 dígitos para Ajustes y Equipo ---------- */
+  // Candado extra para que nadie que pase por la computadora vea las claves y la configuración (no reemplaza la sesión)
+  var BLOQUEADAS = ['ajustes', 'equipo'];
+  var PIN_HASH = '812b1fd23eb7cd497b1104806eb7c5883cba7c85f6f4a807268b861bd225b15a';
+  var PIN_MIN = 30;
+  function pinAbierto() { try { return Number(sessionStorage.getItem('ava_pin_hasta') || 0) > Date.now(); } catch (_) { return false; } }
+  async function sha(t) {
+    var b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    return Array.from(new Uint8Array(b)).map(function (x) { return x.toString(16).padStart(2, '0'); }).join('');
+  }
+  function pantallaPin(cont, abrir) {
+    var fallos = 0, bloqueo = 0;
+    var cajas = [0, 1, 2, 3].map(function (i) {
+      return el('input', { class: 'pin-d', type: 'password', inputmode: 'numeric', maxlength: 1, autocomplete: 'off', 'aria-label': 'Dígito ' + (i + 1) });
+    });
+    var aviso = el('p', { class: 'pin-msg', role: 'alert' });
+    var tarjeta = el('div', { class: 'pin-card' }, [
+      el('span', { class: 'pin-ico' }, [icon('i-lock')]),
+      el('h2', null, ['Zona ', el('span', { class: 'serif', text: 'protegida' })]),
+      el('p', { class: 'muted', text: 'Aquí están las claves de las integraciones y la configuración del CRM. Escribe el código de 4 dígitos.' }),
+      el('div', { class: 'pin-row' }, cajas), aviso
+    ]);
+    cont.appendChild(el('div', { class: 'pin-wrap' }, [tarjeta]));
+    async function revisar() {
+      var v = cajas.map(function (c) { return c.value; }).join('');
+      if (v.length < 4) return;
+      if (Date.now() < bloqueo) { aviso.textContent = 'Espera unos segundos e inténtalo otra vez.'; return; }
+      if (await sha('ava-ajustes:' + v) === PIN_HASH) {
+        try { sessionStorage.setItem('ava_pin_hasta', String(Date.now() + PIN_MIN * 60000)); } catch (_) { /* */ }
+        tarjeta.classList.add('ok');
+        setTimeout(abrir, 220);
+        return;
+      }
+      fallos++;
+      if (fallos >= 5) { bloqueo = Date.now() + 30000; fallos = 0; aviso.textContent = 'Demasiados intentos. Espera 30 segundos.'; }
+      else aviso.textContent = 'Código incorrecto.';
+      tarjeta.classList.remove('mal'); void tarjeta.offsetWidth; tarjeta.classList.add('mal');
+      cajas.forEach(function (c) { c.value = ''; });
+      cajas[0].focus();
+    }
+    cajas.forEach(function (c, i) {
+      c.addEventListener('input', function () {
+        c.value = c.value.replace(/\D/g, '').slice(-1);
+        aviso.textContent = '';
+        if (c.value && cajas[i + 1]) cajas[i + 1].focus();
+        revisar();
+      });
+      c.addEventListener('keydown', function (e) { if (e.key === 'Backspace' && !c.value && cajas[i - 1]) { cajas[i - 1].focus(); cajas[i - 1].value = ''; } });
+      c.addEventListener('paste', function (e) {
+        var t = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/\D/g, '').slice(0, 4);
+        if (!t) return; e.preventDefault();
+        cajas.forEach(function (x, k) { x.value = t[k] || ''; });
+        (cajas[t.length] || cajas[3]).focus(); revisar();
+      });
+    });
+    setTimeout(function () { cajas[0].focus(); }, 50);
+  }
 
   /* Equipo (para asignar responsables) */
   var equipoCache = null;
