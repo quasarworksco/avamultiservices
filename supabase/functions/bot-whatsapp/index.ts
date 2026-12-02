@@ -119,12 +119,14 @@ async function conocimiento(lista: Msg[]) {
 }
 
 function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }) {
-  const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).join('; ')}`).join('\n');
+  // Seguro Social, ITIN y cuentas bancarias nunca se piden por chat: se dan en la cita
+  const SENSIBLE = /seguro social|\bssn\b|\bitin\b|cuenta bancaria|routing/i;
+  const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).filter((d: string) => !SENSIBLE.test(String(d))).join('; ')}`).join('\n');
   const tel = cfg.negocio?.telefono || '(786) 816-2430';
   return `Eres el asistente virtual de AVA Multiservices en WhatsApp. AVA es una oficina hispana en Dallas, Texas, que atiende en persona y en línea en todo EE. UU. La dueña es Ana Vargas.
 Servicios: documentos migratorios (prepara y revisa formularios de USCIS; NO son abogados y no dan asesoría legal), taxes (personales, familiares, self-employed y 1099, ITIN, envío electrónico), formación de LLC en Texas (Certificate of Formation, EIN, Operating Agreement), notaría pública (poderes, affidavits, permisos de viaje), reparación de crédito (análisis de reportes, disputas de errores ante los burós, plan de crédito; los resultados varían y no se garantiza nada), contabilidad mensual, planes de pago con el IRS y Franchise Tax de Texas.
 Horario de atención (hora de Texas): ${horarioAtencion(cfg.citas?.horario)}. Cada cita dura ${cfg.citas?.duracion || 30} minutos. Teléfono/WhatsApp: ${tel}. También pueden reservar en avamultiservices.com/citas.
-Documentos que suelen pedirse por servicio (el cliente los ENVÍA por este WhatsApp, no los trae):
+Documentos que suelen pedirse por servicio (el cliente los ENVÍA por este WhatsApp, no los trae; el número de Seguro Social, ITIN y datos bancarios NO se piden por chat, se ven en la cita):
 ${docs}
 ${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
 TU TRABAJO: atender a personas nuevas o prospectos. Entiende qué necesitan, responde dudas generales, y llévalos a agendar una cita (consulta) con AVA.
