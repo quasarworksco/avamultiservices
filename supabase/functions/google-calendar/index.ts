@@ -18,7 +18,8 @@ const TOKENS = 'https://oauth2.googleapis.com/token';
 const REVOCAR = 'https://oauth2.googleapis.com/revoke';
 const API = 'https://www.googleapis.com/calendar/v3';
 const ZONA = 'America/Chicago';
-const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events';
+// Una sola conexión para Calendar y Gmail (enviar correos y leer las respuestas de los clientes)
+const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly';
 const COLOR: Record<string, string> = { solicitada: '5', confirmada: '10', completada: '8', no_asistio: '11' };
 const ETIQUETA: Record<string, string> = { solicitada: 'Solicitada', confirmada: 'Confirmada', completada: 'Completada', no_asistio: 'No asistió', cancelada: 'Cancelada' };
 
@@ -288,9 +289,11 @@ Deno.serve(async (req) => {
       }
       const fila: Conexion = { id: 1, email, calendario_id: 'primary', refresh_token: t.refresh_token, access_token: t.access_token,
         access_expira: new Date(Date.now() + (t.expires_in - 60) * 1000).toISOString(), canal_id: null, canal_recurso: null, canal_token: null, canal_expira: null,
-        ultimo_sync: null, ultimo_error: null, activo: true, conectado_por: est.u, conectado_at: new Date().toISOString() };
+        ultimo_sync: null, ultimo_error: null, activo: true, conectado_por: est.u, conectado_at: new Date().toISOString(),
+        permisos: String(t.scope || ''), gmail_historia: antes && antes.email === email ? antes.gmail_historia : null, gmail_error: null };
       await db.from('google_conexion').upsert(fila);
-      await log('conectado', true, (email || 'Google Calendar') + ' conectado.');
+      const conGmail = String(t.scope || '').includes('gmail.send');
+      await log('conectado', true, (email || 'Google') + ' conectado: Calendar' + (conGmail ? ' y Gmail.' : '. Gmail no se autorizó.'));
       // La primera sincronización sigue en segundo plano mientras el panel carga
       const trabajo = sincronizar().catch(async (e) => { await log('sincronizar', false, (e as Error).message); });
       // @ts-ignore EdgeRuntime existe en Supabase

@@ -162,8 +162,8 @@
     var m = A.modal({ titulo: porWhatsapp ? '¿También por correo?' : 'Enviar por correo', ok: 'Listo', campos: [],
       extra: el('div', null, [
         el('p', { class: 'muted', style: 'margin-bottom:12px;font-size:13.5px', text: (porWhatsapp ? 'Ya se abrió WhatsApp. ' : 'El cliente no tiene teléfono. ') + 'Envíale el mismo enlace a ' + c.email + ':' }),
-        el('a', { class: 'btn btn-dark btn-sm', href: 'mailto:' + encodeURIComponent(c.email) + '?subject=' + encodeURIComponent(asunto) + '&body=' + encodeURIComponent(cuerpo),
-          onclick: function () { setTimeout(function () { m.cerrar(); }, 300); } }, [A.icon('i-mail', 'icon-sm'), el('span', { text: 'Abrir correo con el mensaje' })])
+        el('button', { class: 'btn btn-dark btn-sm', type: 'button',
+          onclick: function () { m.cerrar(); A.correo({ para: c.email, asunto: asunto, texto: cuerpo.replace(/\n\nAVA Multiservices$/, ''), cliente_id: c.id || null, clase: 'cobro', titulo: 'Enviar el enlace por correo' }); } }, [A.icon('i-mail', 'icon-sm'), el('span', { text: 'Escribir el correo' })])
       ]),
       guardar: function () { } });
   }

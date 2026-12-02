@@ -22,6 +22,8 @@
 
   rpc('ver_cotizacion', { p_token: token }).then(function (q) {
     if (!q || !q.datos) { noValido(); return; }
+    // Avisa al equipo que el cliente abrió su propuesta (las vistas previas del equipo no cuentan)
+    if (!new URLSearchParams(location.search).get('equipo')) rpc('cotizacion_vista', { p_token: token }).catch(function () { /* */ });
     var d = q.datos, doc = $('doc');
     document.title = 'Tu análisis de crédito · AVA Multiservices';
     doc.appendChild(n('div', 'an-top', null, [(function () { var i = document.createElement('img'); i.src = '../assets/img/logo.svg'; i.alt = 'AVA Multiservices'; return i; })(),

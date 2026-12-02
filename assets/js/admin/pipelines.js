@@ -516,6 +516,16 @@
             hijos.splice(1, 0, el('small', { class: 'muted', text: 'Ronda 1:' }));
             hijos.push(el('small', { class: 'muted', text: 'Ronda 2 en adelante:' }), tn);
           }
+          // Versión por correo (opcional): sale por Gmail a la vez que el WhatsApp, o sola si no tiene teléfono
+          var asu = el('input', { class: 'input sm', maxlength: 200, disabled: !puede, placeholder: 'Asunto del correo', 'aria-label': 'Asunto del correo' }); asu.value = p.asunto || '';
+          var cor = el('textarea', { class: 'input', rows: 4, maxlength: 5000, disabled: !puede, placeholder: 'Mensaje del correo (puedes usar {nombre}, {link_portal}, {link_resena}, {link_citas}, {ronda})', 'aria-label': 'Mensaje del correo' }); cor.value = p.correo || '';
+          asu.addEventListener('input', function () { p.asunto = asu.value; guardar(); });
+          cor.addEventListener('input', function () { p.correo = cor.value; guardar(); resumenCorreo.textContent = cor.value.trim() ? 'También por correo ✓' : 'También por correo (opcional)'; });
+          var resumenCorreo = el('span', { text: (p.correo || '').trim() ? 'También por correo ✓' : 'También por correo (opcional)' });
+          var det = el('details', { class: 'pl-correo' }, [el('summary', null, [A.icon('i-mail', 'icon-sm'), resumenCorreo]), asu, cor,
+            el('small', { class: 'muted', text: 'Sale desde Gmail con el diseño de AVA y tu firma. Si la persona no tiene correo, solo va el WhatsApp.' })]);
+          if ((p.correo || '').trim() && !puede) det.open = true;
+          hijos.push(det);
           lista.appendChild(el('div', { class: 'pl-paso' }, hijos));
         });
         if (puede && c.pasos.length < 8) lista.appendChild(el('button', { class: 'link-btn', type: 'button', text: '+ Agregar mensaje', onclick: function () {
