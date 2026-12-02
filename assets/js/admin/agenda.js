@@ -402,7 +402,7 @@
         d.fin = new Date(ini.getTime() + minutos * 60000).toISOString();
         if (nueva) d.origen = 'panel';
         var r = nueva ? await sb.from('citas').insert(d) : await sb.from('citas').update(d).eq('id', c.id);
-        if (r.error) { A.msg(aviso, 'No se pudo guardar.'); return false; }
+        if (r.error) { A.msg(aviso, /ocupado/i.test(r.error.message || '') ? r.error.message.replace(/^Horario ocupado: choca/, 'Ese horario choca') + '. Elige otra hora.' : 'No se pudo guardar.'); return false; }
         A.toast('Cita guardada.'); alGuardar();
       },
       borrar: nueva ? null : async function () { await sb.from('citas').delete().eq('id', c.id); alGuardar(); }

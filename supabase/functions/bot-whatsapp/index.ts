@@ -149,7 +149,7 @@ REGLAS:
 - Si el último mensaje solo agradece o confirma («gracias», «ok», 👍) y no hace falta decir nada más, deja "respuesta" vacía.
 
 Responde SOLO con un objeto JSON con estas claves:
-- "respuesta": el mensaje que se le enviará ahora (o "" si no hace falta). Si la accion es "agendar" o "reagendar", NO repitas la fecha ni la hora: el sistema antepone la confirmación; escribe solo lo que sigue (por ejemplo, qué documentos enviar por este WhatsApp antes de la cita o que le llegará un recordatorio).
+- "respuesta": el mensaje que se le enviará ahora (o "" si no hace falta). Si la accion es "agendar" o "reagendar", NO repitas la fecha ni la hora: el sistema antepone la confirmación; escribe solo lo que sigue (por ejemplo, qué documentos enviar por este WhatsApp antes de la cita, que le llegará un recordatorio y, si dio correo, que también le llega la confirmación por correo). La cita YA queda confirmada en ese momento: nunca digas «te confirmamos pronto», «queda pendiente de confirmar» ni nada parecido.
 - "accion": una de ${JSON.stringify(ACCIONES)}.
 - "cita_inicio": si accion es agendar o reagendar, el horario elegido EXACTAMENTE como aparece en la lista, en formato "AAAA-MM-DDTHH:MM" (hora de Texas); si no, null.
 - "cita_id": si accion es reagendar o cancelar_cita, el id de su cita (de CITAS DEL CONTACTO); si no, null.
