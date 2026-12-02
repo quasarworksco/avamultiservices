@@ -2,7 +2,7 @@
 // - Desde el panel (usuario con permiso «mensajes»): { conversacion_id, texto, adjunto? } o { cola_id }.
 //   adjunto = { path, nombre, tipo } de un archivo ya subido al bucket «chat» en la carpeta de la conversación.
 // - Desde el cron (cabecera x-cron-secret): si el envío automático está activado, envía solo recibos y
-//   recordatorios de cita (y los de los pipelines si se encienden), en horario de oficina, pocos por vez y uno por cliente al día
+//   recordatorios de cita (y los de los pipelines si se encienden), en horario de oficina, pocos por vez; por persona hasta 3 al día con 3 h entre uno y otro (sin límite si escribió hoy)
 //   (los de los pipelines, uno cada 10 horas). De los cobros solo salen solos los recordatorios de pago (si están permitidos)
 //   y siempre se revisa antes que la factura siga pendiente.
 // - Reglas para cuidar el número: a quien escribió BAJA no le llega nada automático, y con WAHA los avisos automáticos solo
@@ -337,19 +337,26 @@ Deno.serve(async (req) => {
     const { data: pendTodos } = await db.from('cola_mensajes').select('id,telefono,tipo,programado_para').eq('estado', 'pendiente').in('tipo', tiposHoy)
       .lte('programado_para', new Date().toISOString()).order('programado_para').limit(60);
     const pend = (pendTodos || []).sort((a: any, b: any) => (TRANSACCIONALES.includes(b.tipo) ? 1 : 0) - (TRANSACCIONALES.includes(a.tipo) ? 1 : 0));
-    // Máximo un aviso automático por cliente al día. Las secuencias de los pipelines (12, 24 y 36 h) van aparte:
-    // como máximo un mensaje cada 10 horas por persona.
+    // Avisos automáticos por persona: hasta 3 al día y al menos 3 horas entre uno y otro; sin límite si la persona
+    // escribió hoy (la conversación está viva). Las secuencias de los pipelines van aparte: uno cada 10 horas.
     const hoy = new Date(Date.now() - 20 * 3600e3).toISOString();
-    const { data: recientes } = await db.from('cola_mensajes').select('telefono,tipo,enviado_at').eq('estado', 'enviado').in('tipo', tipos).gte('enviado_at', hoy);
+    const [{ data: recientes }, { data: vivos }] = await Promise.all([
+      db.from('cola_mensajes').select('telefono,tipo,enviado_at').eq('estado', 'enviado').in('tipo', tipos).gte('enviado_at', hoy),
+      db.from('conversaciones').select('contacto').eq('canal', 'whatsapp').gte('ultimo_entrante_at', hoy).limit(1000)
+    ]);
     const hace10 = Date.now() - 10 * 3600e3;
-    const ya = new Set((recientes || []).filter((r: any) => r.tipo !== 'pipeline').map((r: any) => digitos(r.telefono).slice(-10)));
+    const conVida = new Set((vivos || []).map((c: any) => digitos(c.contacto).slice(-10)));
+    const porTel: Record<string, number[]> = {};
+    (recientes || []).filter((r: any) => r.tipo !== 'pipeline').forEach((r: any) => { (porTel[digitos(r.telefono).slice(-10)] ||= []).push(new Date(r.enviado_at).getTime()); });
+    const ya = { has: (t: string) => !conVida.has(t) && ((porTel[t] || []).length >= 3 || (porTel[t] || []).some((x) => Date.now() - x < 3 * 3600e3)),
+      add: (t: string) => { (porTel[t] ||= []).push(Date.now()); } };
     const yaPipe = new Set((recientes || []).filter((r: any) => r.tipo === 'pipeline' && new Date(r.enviado_at).getTime() > hace10).map((r: any) => digitos(r.telefono).slice(-10)));
     let enviados = 0;
     for (const p of pend || []) {
       if (enviados >= POR_RONDA) break;
       const tel = digitos(p.telefono).slice(-10);
       const grupo = p.tipo === 'pipeline' ? yaPipe : ya;
-      // Recibos y citas siempre salen; lo demás, máximo uno por persona al día
+      // Recibos y citas siempre salen; lo demás respeta el límite por persona
       if (grupo.has(tel) && !TRANSACCIONALES.includes(p.tipo)) continue;
       if (enviados) await espera(15000 + Math.random() * 15000); // pausa de persona entre mensajes
       const r = await enviarCola(db, p.id, null, cobroSolo);

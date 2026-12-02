@@ -2383,3 +2383,27 @@ html[data-tema="mono"] body { background: radial-gradient(circle at 1px 1px, rgb
 .btn.primary, .btn-primary { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 8px 18px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
 .tab { border-radius: 12px; }
 .tab.on, .tab[aria-selected="true"] { box-shadow: 0 6px 14px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+/* ---------- Asistente: botón redondo que flota abajo a la derecha, a la altura de la barra ---------- */
+.as-fab { right: 22px; bottom: 26px; width: 58px; height: 58px; padding: 0; gap: 0; justify-content: center; border-radius: 50%;
+  background: radial-gradient(120% 120% at 30% 20%, #3a3a3a 0%, #111 55%, #000 100%); color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 4px rgba(255, 255, 255, 0.85), 0 0 0 5px rgba(42, 42, 42, 0.1), 0 14px 28px -10px rgba(0, 0, 0, 0.55), 0 30px 60px -24px rgba(0, 0, 0, 0.5);
+  transition: transform 0.25s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.25s; }
+.as-fab .icon { width: 25px; height: 25px; transition: transform 0.35s cubic-bezier(0.23, 1, 0.32, 1); }
+.as-fab:hover { transform: translateY(-3px) scale(1.04); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 0 0 4px #fff, 0 0 0 5px rgba(42, 42, 42, 0.14), 0 18px 34px -10px rgba(0, 0, 0, 0.6), 0 36px 70px -24px rgba(0, 0, 0, 0.55); }
+.as-fab:hover .icon { transform: rotate(-12deg) scale(1.08); }
+.as-fab:focus-visible { outline: 3px solid var(--accent, #111); outline-offset: 5px; }
+/* El nombre aparece como etiqueta al pasar el mouse, sin agrandar el botón */
+.as-fab b { position: absolute; right: calc(100% + 12px); top: 50%; display: block; padding: 7px 12px; border-radius: 10px; background: #111; color: #fff; font-size: 12.5px; font-weight: 600; white-space: nowrap;
+  opacity: 0; transform: translate(6px, -50%); pointer-events: none; transition: opacity 0.18s, transform 0.22s cubic-bezier(0.23, 1, 0.32, 1); box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.5); }
+.as-fab:hover b, .as-fab:focus-visible b { opacity: 1; transform: translate(0, -50%); }
+/* Brillo suave que respira para que se note sin molestar */
+.as-fab::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid rgba(17, 17, 17, 0.28); animation: as-latido 3.2s ease-out infinite; pointer-events: none; }
+@keyframes as-latido { 0% { transform: scale(1); opacity: 0.7; } 70%, 100% { transform: scale(1.35); opacity: 0; } }
+@media (min-width: 961px) { .as-fab { bottom: 26px !important; } }
+@media (max-width: 960px) {
+  .as-fab { right: 14px; bottom: calc(16px + env(safe-area-inset-bottom)); width: 54px; height: 54px; padding: 0; }
+  .as-fab b { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .as-fab::after { animation: none; opacity: 0; } .as-fab, .as-fab .icon, .as-fab b { transition: none; } }
+html[data-tema="mono"] .as-fab { background: radial-gradient(120% 120% at 30% 20%, #3a3a3a 0%, #111 55%, #000 100%); }
