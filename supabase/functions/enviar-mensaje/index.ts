@@ -13,13 +13,27 @@ import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 const GRAPH = 'https://graph.facebook.com/' + (Deno.env.get('META_GRAPH_VERSION') || 'v23.0');
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
 const VENTANA = 24 * 3600e3;
-// Envío automático: tipos permitidos y cuántos por ronda (el cron corre cada 10 minutos)
+// Envío automático: tipos permitidos y cuántos por ronda (el cron corre cada 2 minutos)
 // Los cobros esperan en la cola a que alguien los apruebe; solo «recordatorio_pago» puede salir solo si se permite en Automatizaciones.
 const TIPOS_AUTO = ['recibo', 'recordatorio_cita'];
 const COBROS = ['factura_nueva', 'recordatorio_factura', 'recordatorio_pago', 'cobro_atrasado'];
 // Estos sí pueden llegarle a quien pidió BAJA o nunca nos escribió: los pidió el cliente
 const TRANSACCIONALES = ['recibo', 'recordatorio_cita', 'baja'];
-const POR_RONDA = 3;
+const POR_RONDA = 2; // el cron corre cada 2 minutos: hasta ~40 por hora, con pausas de persona
+
+// Horario de envío (Dallas). Recibos y recordatorios de cita también salen los domingos.
+function horaDallas(d = new Date()) { return new Date(d.toLocaleString('en-US', { timeZone: 'America/Chicago' })); }
+function abierto(d: Date, transaccional: boolean) {
+  const x = horaDallas(d), h = x.getHours();
+  if (x.getDay() === 0 && !transaccional) return false;
+  return h >= 9 && h < 19;
+}
+// Horas de oficina que han pasado desde «desde»: un aviso solo se vence si de verdad tuvo tiempo de salir
+function horasAbiertas(desde: Date, transaccional: boolean) {
+  let n = 0;
+  for (let t = desde.getTime(); t < Date.now() && n < 100; t += 3600e3) if (abierto(new Date(t), transaccional)) n++;
+  return n;
+}
 
 // Claves de integración: primero los secretos de Supabase, si no las guardadas desde el panel (Vault).
 const NOMBRES = ['META_VERIFY_TOKEN', 'META_APP_SECRET', 'WHATSAPP_TOKEN', 'WHATSAPP_PHONE_ID', 'META_PAGE_ID', 'META_PAGE_TOKEN', 'WHATSAPP_TEMPLATE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'WAHA_URL', 'WAHA_API_KEY', 'WAHA_SESSION'];
@@ -235,6 +249,15 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
       return { ok: false, codigo: 'pipeline_invalido', error: motivo };
     }
   }
+  // Recordatorio de cita: si la cita ya pasó o se canceló, ya no se manda
+  if (m.tipo === 'recordatorio_cita') {
+    const k = String(m.clave_unica || '').split(':');
+    if (k[0] === 'cita' && UUID.test(k[1] || '')) {
+      const { data: c } = await db.from('citas').select('inicio,estado').eq('id', k[1]).maybeSingle();
+      const motivo = !c ? 'La cita ya no existe' : /cancel/.test(String(c.estado || '')) ? 'La cita se canceló' : new Date(c.inicio).getTime() < Date.now() ? 'La cita ya pasó' : null;
+      if (motivo) { await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivo }).eq('id', m.id); return { ok: false, codigo: 'cita_invalida', error: motivo }; }
+    }
+  }
   const motivoAviso = await avisoInvalido(db, m);
   if (motivoAviso) {
     await db.from('cola_mensajes').update({ estado: 'cancelado', error: motivoAviso }).eq('id', m.id);
@@ -301,14 +324,19 @@ Deno.serve(async (req) => {
     const cobroSolo = !!cfg.recordatorio_pago?.activo && cfg.recordatorio_pago?.solos !== false;
     const tipos: string[] = (Array.isArray(cfg.tipos_automaticos) ? cfg.tipos_automaticos : TIPOS_AUTO)
       .filter((t: string) => !COBROS.includes(t) || (t === 'recordatorio_pago' && cobroSolo));
-    // Horario de oficina de Dallas: lunes a sábado de 9 a. m. a 7 p. m.
-    const ahora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Chicago' }));
-    if (ahora.getDay() === 0 || ahora.getHours() < 9 || ahora.getHours() >= 19) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
-    // Lo que se quedó más de 24 h sin enviar ya no se manda (evita avisos viejos o atrasados)
-    const limite = new Date(Date.now() - 24 * 3600e3).toISOString();
-    await db.from('cola_mensajes').update({ estado: 'cancelado', error: 'Vencido: no se envió a tiempo' }).eq('estado', 'pendiente').in('tipo', tipos).lt('programado_para', limite);
-    const { data: pend } = await db.from('cola_mensajes').select('id,telefono,tipo').eq('estado', 'pendiente').in('tipo', tipos)
-      .gte('programado_para', limite).lte('programado_para', new Date().toISOString()).order('programado_para').limit(20);
+    // Horario de Dallas: lunes a sábado de 9 a. m. a 7 p. m. (recibos y citas también el domingo)
+    const ahoraD = new Date();
+    if (!abierto(ahoraD, true)) return json(req, 200, { enviados: 0, motivo: 'fuera de horario' });
+    const tiposHoy = abierto(ahoraD, false) ? tipos : tipos.filter((t) => TRANSACCIONALES.includes(t));
+    // Un aviso se vence solo si tuvo 12 horas de oficina para salir y no salió (las noches y los domingos no cuentan)
+    const { data: viejos } = await db.from('cola_mensajes').select('id,tipo,programado_para').eq('estado', 'pendiente').in('tipo', tipos)
+      .lt('programado_para', new Date(Date.now() - 12 * 3600e3).toISOString()).limit(200);
+    const vencidos = (viejos || []).filter((v: any) => horasAbiertas(new Date(v.programado_para), TRANSACCIONALES.includes(v.tipo)) >= 12).map((v: any) => v.id);
+    if (vencidos.length) await db.from('cola_mensajes').update({ estado: 'cancelado', error: 'Vencido: no se envió a tiempo' }).in('id', vencidos);
+    // Primero lo que el cliente espera (recibos y citas), después el resto, del más antiguo al más nuevo
+    const { data: pendTodos } = await db.from('cola_mensajes').select('id,telefono,tipo,programado_para').eq('estado', 'pendiente').in('tipo', tiposHoy)
+      .lte('programado_para', new Date().toISOString()).order('programado_para').limit(60);
+    const pend = (pendTodos || []).sort((a: any, b: any) => (TRANSACCIONALES.includes(b.tipo) ? 1 : 0) - (TRANSACCIONALES.includes(a.tipo) ? 1 : 0));
     // Máximo un aviso automático por cliente al día. Las secuencias de los pipelines (12, 24 y 36 h) van aparte:
     // como máximo un mensaje cada 10 horas por persona.
     const hoy = new Date(Date.now() - 20 * 3600e3).toISOString();
@@ -321,10 +349,13 @@ Deno.serve(async (req) => {
       if (enviados >= POR_RONDA) break;
       const tel = digitos(p.telefono).slice(-10);
       const grupo = p.tipo === 'pipeline' ? yaPipe : ya;
-      if (grupo.has(tel)) continue;
-      if (enviados) await espera(20000 + Math.random() * 20000); // pausa de persona entre mensajes
+      // Recibos y citas siempre salen; lo demás, máximo uno por persona al día
+      if (grupo.has(tel) && !TRANSACCIONALES.includes(p.tipo)) continue;
+      if (enviados) await espera(15000 + Math.random() * 15000); // pausa de persona entre mensajes
       const r = await enviarCola(db, p.id, null, cobroSolo);
       if (r.ok) { enviados++; grupo.add(tel); }
+      // Si el servidor de WhatsApp no contesta, se espera a la siguiente vuelta en vez de seguir intentando
+      else if (/no respondió|WAHA\): (error 5|fetch|connect|network)/i.test(r.error || '')) return json(req, 200, { enviados, motivo: 'WhatsApp no respondió', error: r.error });
     }
     return json(req, 200, { enviados });
   }

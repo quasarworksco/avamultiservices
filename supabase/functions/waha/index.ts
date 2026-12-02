@@ -337,6 +337,50 @@ async function respuestaFueraDeHorario(db: SupabaseClient, conv: { id: string; a
 }
 const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/* ---------- Salud de la sesión ---------- */
+// Se guarda el último estado para avisar solo cuando cambia (antes se registraba cada reconexión)
+async function salud(db: SupabaseClient) {
+  const { data } = await db.from('ajustes').select('valor').eq('clave', 'waha_salud').maybeSingle();
+  return (data?.valor || {}) as Record<string, any>;
+}
+async function guardarSalud(db: SupabaseClient, v: Record<string, any>) {
+  await db.from('ajustes').upsert({ clave: 'waha_salud', valor: v }, { onConflict: 'clave' });
+}
+async function cambioSesion(db: SupabaseClient, s: string) {
+  if (!s) return;
+  const h = await salud(db);
+  const ahora = new Date().toISOString();
+  const caidas = (h.caidas || []).filter((t: string) => Date.now() - new Date(t).getTime() < 24 * 3600e3);
+  if (s !== 'WORKING' && h.estado === 'WORKING') caidas.push(ahora);
+  await guardarSalud(db, { ...h, estado: s, desde: h.estado === s ? h.desde : ahora, caidas, revisado: ahora });
+  if (h.estado === s) return;
+  if (['FAILED', 'STOPPED', 'SCAN_QR_CODE'].includes(s)) await log(db, 'waha_sesion', false, 'WhatsApp (WAHA) quedó «' + s + '»' + (s === 'SCAN_QR_CODE' ? ': hay que volver a escanear el QR en Ajustes.' : '. El CRM intentará reiniciarlo solo.'));
+  if (s === 'WORKING' && h.estado && h.estado !== 'STARTING') await log(db, 'waha_sesion', true, 'WhatsApp (WAHA) conectado de nuevo.');
+}
+// Cron cada 5 minutos: si la sesión se detuvo o falló, se vuelve a arrancar; si el servidor no contesta, queda registrado
+async function vigilar(db: SupabaseClient) {
+  const h = await salud(db);
+  let e: Record<string, any>;
+  try { e = await estado(); } catch (x) { e = { estado: 'SIN_CONEXION', error: (x as Error).message }; }
+  let accion = '';
+  if (['STOPPED', 'FAILED'].includes(e.estado)) {
+    const r = await waha('/api/sessions/' + K.WAHA_SESSION + '/' + (e.estado === 'FAILED' ? 'restart' : 'start'), 'POST').catch(() => null);
+    accion = r && r.ok ? 'reiniciada' : 'no se pudo reiniciar';
+  }
+  // ¿Se reinició el servidor de WAHA? (cambia su hora de arranque)
+  let arranque = h.arranque || null;
+  try { const r = await waha('/api/server/status'); if (r.ok) { const j = await r.json(); arranque = j.startTimestamp || arranque; } } catch (_) { /* versiones viejas no lo tienen */ }
+  const reinicios = (h.reinicios || []).filter((t: string) => Date.now() - new Date(t).getTime() < 24 * 3600e3);
+  if (arranque && h.arranque && arranque !== h.arranque) reinicios.push(new Date().toISOString());
+  const nuevo = e.estado === 'SIN_CONEXION' ? 'SIN_CONEXION' : e.estado;
+  await cambioSesion(db, nuevo);
+  const h2 = await salud(db);
+  await guardarSalud(db, { ...h2, arranque, reinicios, ultima_revision: new Date().toISOString() });
+  if (nuevo === 'SIN_CONEXION' && h.estado !== 'SIN_CONEXION') await log(db, 'waha_sesion', false, 'El servidor de WhatsApp (WAHA) no responde: ' + (e.error || 'sin respuesta'));
+  if (accion) await log(db, 'waha_sesion', accion === 'reiniciada', 'Sesión de WhatsApp ' + accion + ' automáticamente (estaba «' + e.estado + '»).');
+  return { ...e, accion, reinicios_24h: reinicios.length, caidas_24h: (h2.caidas || []).length };
+}
+
 /* ---------- Sesión: conectar con QR ---------- */
 async function configurar() {
   const config = { webhooks: [{ url: FN + '?k=' + await tokenWebhook(), events: ['message.any', 'message.ack', 'session.status'] }] };
@@ -381,19 +425,20 @@ Deno.serve(async (req) => {
     if (!conectado() || !iguales(k, await tokenWebhook())) return new Response('Prohibido', { status: 403 });
     let ev: Record<string, any> = {};
     try { ev = await req.json(); } catch (_) { return new Response('JSON inválido', { status: 400 }); }
-    try {
-      if (ev.event === 'message' || ev.event === 'message.any') await guardar(db, ev.payload || {});
-      else if (ev.event === 'message.ack') {
-        const estadoAck = ({ 1: 'enviado', 2: 'entregado', 3: 'leido', 4: 'leido', '-1': 'error' } as Record<string, string>)[String(ev.payload?.ack)];
-        if (estadoAck && ev.payload?.id) await db.from('mensajes_chat').update({ estado: estadoAck }).eq('externo_id', String(ev.payload.id));
-      } else if (ev.event === 'session.status') {
-        const s = String(ev.payload?.status || '');
-        if (['FAILED', 'STOPPED', 'SCAN_QR_CODE'].includes(s)) await log(db, 'waha_sesion', false, 'WhatsApp (WAHA) quedó «' + s + '»: entra a Ajustes y vuelve a conectar.');
-        if (s === 'WORKING') await log(db, 'waha_sesion', true, 'WhatsApp (WAHA) conectado.');
+    // Se contesta a WAHA al instante y el mensaje se procesa después: si WAHA espera, se le acumulan los avisos y todo se atrasa
+    const trabajo = (async () => {
+      try {
+        if (ev.event === 'message' || ev.event === 'message.any') await guardar(db, ev.payload || {});
+        else if (ev.event === 'message.ack') {
+          const estadoAck = ({ 1: 'enviado', 2: 'entregado', 3: 'leido', 4: 'leido', '-1': 'error' } as Record<string, string>)[String(ev.payload?.ack)];
+          if (estadoAck && ev.payload?.id) await db.from('mensajes_chat').update({ estado: estadoAck }).eq('externo_id', String(ev.payload.id));
+        } else if (ev.event === 'session.status') await cambioSesion(db, String(ev.payload?.status || ''));
+      } catch (e) {
+        await log(db, 'error', false, 'WAHA: ' + String((e as Error).message || e));
       }
-    } catch (e) {
-      await log(db, 'error', false, 'WAHA: ' + String((e as Error).message || e));
-    }
+    })();
+    const rt = (globalThis as any).EdgeRuntime;
+    if (rt?.waitUntil) rt.waitUntil(trabajo); else await trabajo;
     return new Response('ok', { status: 200 });
   }
 
@@ -403,6 +448,7 @@ Deno.serve(async (req) => {
     let b0: Record<string, any> = {};
     try { b0 = await req.json(); } catch (_) { /* */ }
     if (b0.tipo === 'reparar') return json(req, 200, { reparados: await repararLids(db) });
+    if (b0.tipo === 'vigilar') return json(req, 200, await vigilar(db));
     return json(req, 200, await estado());
   }
 
