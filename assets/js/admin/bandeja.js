@@ -214,6 +214,15 @@
   // Prospecto que no ha cerrado y ya le tocó seguimiento (día 2, 5, 7…)
   function enSeguimiento(c) { return (c.seguimientos || []).length && !c.cliente_id && ['nuevo', 'interesado', 'cita'].indexOf(c.etapa) !== -1; }
   function chipSeg(c) { return enSeguimiento(c) ? el('span', { class: 'seg-chip', title: 'Le tocó seguimiento y aún no cierra' }, [A.icon('i-clock', 'icon-sm'), 'Seguimiento día ' + Math.max.apply(null, c.seguimientos)]) : null; }
+  // Lo que la IA detectó en el chat de un cliente en la última semana: pidió un servicio nuevo o pasó un referido
+  function chipDet(c) {
+    var d = c.detectado;
+    if (!d || !d.at || Date.now() - new Date(d.at).getTime() > 7 * 864e5) return null;
+    var srv = d.servicio && A.SERVICIOS[d.servicio] ? A.SERVICIOS[d.servicio].corto : '';
+    var txt = d.tipo === 'servicio' ? '🆕 Pide: ' + (srv || 'servicio') : d.tipo === 'referido' ? '🤝 Referido' + (d.nombre ? ': ' + d.nombre : '') : '';
+    if (!txt) return null;
+    return el('span', { class: 'seg-chip', title: d.tipo === 'servicio' ? 'Ya es cliente y pidió un servicio nuevo: quedó en el Pipeline I y en tus tareas' : 'Recomendó a alguien: quedó como Lead en el Pipeline I y en tus tareas', text: txt });
+  }
   function chipEtapa(etapa) { return el('span', { class: 'et et-' + etapa, text: ETAPAS[etapa] || etapa }); }
   function nombreConv(c) {
     if (c.nombre) return c.nombre;
@@ -340,7 +349,7 @@
           el('span', { class: 'wa-conv-b' }, [
             el('span', { class: 'wa-conv-1' }, [el('b', { text: nombreConv(c) }), el('span', { class: 'wa-hora', text: horaLista(c.ultimo_at) })]),
             el('span', { class: 'wa-conv-2' }, [mio ? el('span', { class: 'wa-tu', text: 'Tú: ' }) : null, el('span', { class: 'wa-prev', text: c.ultimo_texto || '' }), c.no_leidos ? el('span', { class: 'wa-n', text: c.no_leidos }) : null]),
-            el('span', { class: 'wa-conv-3' }, [c.canal !== 'whatsapp' ? el('span', { class: 'wa-canal ch-' + c.canal, text: (CANAL[c.canal] || CANAL.sms).n }) : null, chipEtapa(c.etapa), chipTemp(c), chipSeg(c), sinResponder(c) && c.etapa !== 'no_interesado' ? el('span', { class: 'sr', text: 'Sin responder' }) : null])
+            el('span', { class: 'wa-conv-3' }, [c.canal !== 'whatsapp' ? el('span', { class: 'wa-canal ch-' + c.canal, text: (CANAL[c.canal] || CANAL.sms).n }) : null, chipEtapa(c.etapa), chipTemp(c), chipDet(c), chipSeg(c), sinResponder(c) && c.etapa !== 'no_interesado' ? el('span', { class: 'sr', text: 'Sin responder' }) : null])
           ])
         ]);
         items.appendChild(item);
