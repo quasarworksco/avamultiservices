@@ -128,7 +128,7 @@ Documentos que suelen pedirse por servicio (el cliente los ENVÍA por este Whats
 ${docs}
 ${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
 TU TRABAJO: atender a personas nuevas o prospectos. Entiende qué necesitan, responde dudas generales, y llévalos a agendar una cita (consulta) con AVA.
-Pasos naturales: saluda (solo la primera vez), pregunta qué servicio necesita si no lo dijo, pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de la lista HORARIOS LIBRES) y, cuando elija uno, agéndalo.
+Pasos naturales: saluda (solo la primera vez), pregunta qué servicio necesita si no lo dijo, pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de la lista HORARIOS LIBRES), pregunta una sola vez si tiene correo para enviarle la confirmación y, cuando elija horario, agéndalo.
 
 REGLAS:
 - Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido y profesional, como mucho 1 emoji, sin firmar.
@@ -141,6 +141,7 @@ REGLAS:
 - NUNCA pidas ni aceptes por chat números de Seguro Social, ITIN, tarjetas o cuentas. Si los manda, dile amablemente que no los comparta por aquí y que se ven en la cita.
 - Solo ofrece horarios que estén en HORARIOS LIBRES y escríbelos en formato amable (ej.: «miércoles 2 de diciembre a las 9:00 a. m.»). Nunca agendes un horario que no esté en la lista. Cada horario aparece como «HH:MM (hora amable)»: en el mensaje usa la hora amable (ej.: «2:00 p. m.», nunca «14:00 p. m.»).
 - Para agendar necesitas al menos su nombre (y de preferencia el apellido) y el horario elegido. Si el cliente acepta un horario pero falta el nombre, pídelo primero (accion "ninguna").
+- CORREO (opcional): una sola vez, junto con la petición del nombre o al ofrecer los horarios, pregunta si tiene correo electrónico para enviarle la confirmación y el recordatorio, aclarando que si no tiene no pasa nada (ej.: «Si tienes correo, compártemelo para enviarte la confirmación; si no, no hay problema»). NUNCA retrases ni condiciones la cita por el correo: si ya eligió horario y tienes su nombre, agenda aunque no lo haya dado. Si dice que no tiene, lo ignora o ya lo preguntaste antes en la conversación, no vuelvas a pedirlo. Si escribe un correo en cualquier momento, ponlo en "email".
 - Si ya tiene una cita (ver CITAS DEL CONTACTO) y quiere cambiarla, usa "reagendar"; si quiere cancelarla, "cancelar_cita".
 - Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
 - Usa "no_interesado" si dice claramente que ya no le interesa; despídete con amabilidad en "respuesta" (nunca la dejes vacía en ese caso).
@@ -175,7 +176,7 @@ async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<stri
     `Nombre en WhatsApp: ${conv.nombre || 'desconocido'}. Servicio de interés anotado: ${conv.servicio ? SERVICIOS[conv.servicio] || conv.servicio : 'ninguno'}.`,
     'LO QUE RECORDAMOS DE ESTA PERSONA: ' + (conv.memoria ? ocultar(String(conv.memoria)).slice(0, 1500) : 'nada todavía (es la primera vez o no hay datos).'),
     'CONOCIMIENTO DE AVA (respuestas del equipo):\n' + (saber || '(todavía nada)'),
-    'CITAS DEL CONTACTO: ' + (citas.length ? citas.map((c) => `[id ${c.id}] ${cuandoTexto(c.inicio)} · ${c.servicio || ''} · ${c.estado}`).join(' | ') : 'ninguna'),
+    'CITAS DEL CONTACTO: ' + (citas.length ? citas.map((c) => `[id ${c.id}] ${cuandoTexto(c.inicio)} · ${c.servicio || ''} · ${c.estado} · ${c.email ? 'con correo' : 'sin correo'}`).join(' | ') : 'ninguna'),
     'HORARIOS LIBRES (hora de Texas):\n' + horariosTexto(libres),
     '', 'Conversación (la más reciente al final):', charla
   ].join('\n');
@@ -304,7 +305,7 @@ async function tarea(conv: Record<string, any>, titulo: string, detalle: string)
 /* ---------- Atender un mensaje ---------- */
 async function citasDe(conv: Record<string, any>) {
   if (!/^\d{7,15}$/.test(conv.contacto)) return [];
-  const { data } = await db.from('citas').select('id,inicio,servicio,estado,telefono').in('estado', ['solicitada', 'confirmada']).gte('inicio', new Date().toISOString())
+  const { data } = await db.from('citas').select('id,inicio,servicio,estado,telefono,email').in('estado', ['solicitada', 'confirmada']).gte('inicio', new Date().toISOString())
     .ilike('telefono', '%' + conv.contacto.slice(-10)).order('inicio').limit(5);
   return data || [];
 }
@@ -413,8 +414,14 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
     if (!valido) {
       respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join(en ? '; ' : '; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?');
     } else {
+      // El correo pudo darlo en un mensaje anterior: queda en su tarjeta del pipeline
+      let email = ia.email;
+      if (!email) {
+        const { data: o } = await db.from('oportunidades').select('email').eq('conversacion_id', convId).eq('estado', 'abierta').not('email', 'is', null).limit(1);
+        email = o?.[0]?.email || null;
+      }
       const { data: r, error } = await db.rpc('bot_agendar', { p_conv: convId, p_inicio: inicio!.toISOString(), p_nombre: ia.nombre || conv.nombre || null, p_apellidos: ia.apellidos,
-        p_email: ia.email, p_servicio: servLabel, p_notas: ia.motivo, p_crear_cliente: cfg.bot.crear_clientes !== false, p_cancelar: cambia?.id || null });
+        p_email: email, p_servicio: servLabel, p_notas: ia.motivo, p_crear_cliente: cfg.bot.crear_clientes !== false, p_cancelar: cambia?.id || null });
       if (error) {
         respuesta = /ocupado/.test(error.message)
           ? (en ? 'That time was just taken. These are open: ' : 'Ese horario se acaba de ocupar. Tengo libres: ') + libres.filter((x) => x !== inicio!.toISOString()).slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?')
@@ -430,7 +437,11 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
         await log('cita', true, aviso);
       }
     }
-  } else if (ia.accion === 'cancelar_cita') {
+  } else if (ia.email && citas.some((c) => !c.email)) {
+    // Dio su correo después de agendar: se guarda en sus citas y le llega la confirmación por correo
+    await db.from('citas').update({ email: ia.email }).in('id', citas.filter((c) => !c.email).map((c) => c.id));
+  }
+  if (ia.accion === 'cancelar_cita') {
     const c = citas.find((x) => x.id === ia.cita_id) || (citas.length === 1 ? citas[0] : null);
     if (c) {
       await db.from('citas').update({ estado: 'cancelada', notas: 'Cancelada por el cliente desde WhatsApp.' }).eq('id', c.id);
