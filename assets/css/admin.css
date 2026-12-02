@@ -2415,3 +2415,69 @@ html[data-tema="mono"] .as-fab { background: radial-gradient(120% 120% at 30% 20
 .as-fab .as-logo { width: 28px; height: 28px; display: block; object-fit: contain; transition: transform 0.35s cubic-bezier(0.23, 1, 0.32, 1); pointer-events: none; }
 .as-fab:hover .as-logo { transform: scale(1.08); }
 @media (max-width: 960px) { .as-fab .as-logo { width: 26px; height: 26px; } }
+
+/* ---------- Guía paso a paso ---------- */
+.gu-capa { position: fixed; inset: 0; z-index: 95; }
+.gu-tapa { position: absolute; inset: 0; }
+.gu-capa.libre .gu-tapa, .gu-capa.libre .gu-spot { pointer-events: none; }
+.gu-capa.libre { pointer-events: none; }
+.gu-capa.libre .gu-globo { pointer-events: auto; }
+.gu-spot { position: absolute; left: 0; top: 0; border-radius: 16px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(17, 14, 12, 0.58), 0 0 0 3px #fff, 0 0 0 7px color-mix(in srgb, var(--accent) 55%, transparent); transition: transform 0.38s var(--ease), width 0.38s var(--ease), height 0.38s var(--ease), opacity 0.2s; }
+.gu-spot.nada { opacity: 1; width: 0 !important; height: 0 !important; transform: translate(50vw, 50vh) !important; box-shadow: 0 0 0 9999px rgba(17, 14, 12, 0.58); }
+.gu-globo { position: absolute; width: min(360px, calc(100vw - 24px)); padding: 18px 18px 14px; border-radius: 18px; background: #fff; color: var(--ink); border: 1px solid var(--line); box-shadow: 0 30px 60px -24px rgba(0, 0, 0, 0.55); outline: none; transition: left 0.38s var(--ease), top 0.38s var(--ease), opacity 0.2s; animation: gu-entra 0.35s var(--ease) both; }
+.gu-capa.cambiando .gu-globo { opacity: 0.35; }
+.gu-capa.centro .gu-globo { left: 50% !important; top: 50% !important; transform: translate(-50%, -50%); width: min(420px, calc(100vw - 32px)); padding: 24px 24px 16px; }
+.gu-capa.centro .gu-t { font-size: 22px; }
+.gu-globo.llama { animation: gu-llama 0.4s; }
+.gu-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.gu-n { font-size: 10.5px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: var(--accent); }
+.gu-saltar { border: 0; background: none; padding: 4px 0; font-size: 12.5px; color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.gu-saltar:hover { color: var(--ink); }
+.gu-t { font-family: var(--font-serif); font-size: 19px; font-weight: 500; line-height: 1.25; margin: 0 0 6px; color: var(--ink); }
+.gu-x { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink-2); }
+.gu-haz { margin-top: 12px; padding: 9px 12px; border-radius: 12px; background: var(--accent-50); color: var(--accent); font-size: 13px; font-weight: 600; animation: gu-pulso 1.6s ease-in-out infinite; }
+.gu-pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.gu-bts { display: flex; gap: 8px; margin-left: auto; }
+.gu-puntos { display: flex; gap: 4px; flex-wrap: wrap; max-width: 45%; }
+.gu-puntos i { width: 6px; height: 6px; border-radius: 3px; background: var(--line-strong, rgba(0, 0, 0, 0.16)); transition: width 0.3s var(--ease), background 0.3s; }
+.gu-puntos i.ya { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+.gu-puntos i.on { width: 16px; background: var(--accent); }
+.gu-capa.fuera { opacity: 0; transition: opacity 0.2s; }
+@keyframes gu-entra { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+@keyframes gu-llama { 0%, 100% { translate: 0 0; } 25% { translate: -6px 0; } 75% { translate: 6px 0; } }
+@keyframes gu-pulso { 50% { opacity: 0.7; } }
+/* Celular: el globo es una hoja abajo (o arriba si lo iluminado está abajo) */
+.gu-capa.hoja .gu-globo { left: 10px !important; right: 10px; top: auto !important; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; }
+.gu-capa.hoja.arriba .gu-globo { top: calc(10px + env(safe-area-inset-top)) !important; bottom: auto; }
+
+/* Invitación (bienvenida o guía de la sección) */
+.gu-inv { position: fixed; right: 22px; bottom: 100px; z-index: 90; display: flex; gap: 14px; width: min(380px, calc(100vw - 24px)); padding: 16px 16px 14px; border-radius: 18px; background: #fff; border: 1px solid var(--line); box-shadow: 0 30px 60px -26px rgba(0, 0, 0, 0.5); animation: gu-entra 0.4s var(--ease) both; }
+.gu-inv.grande { right: 50%; bottom: 50%; transform: translate(50%, 50%); width: min(440px, calc(100vw - 32px)); padding: 24px; box-shadow: 0 0 0 9999px rgba(17, 14, 12, 0.45), 0 30px 60px -26px rgba(0, 0, 0, 0.5); }
+.gu-inv-ic { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--accent-50); font-size: 20px; }
+.gu-inv-c { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gu-inv-c b { font-family: var(--font-serif); font-size: 17px; font-weight: 500; color: var(--ink); }
+.gu-inv.grande .gu-inv-c b { font-size: 22px; }
+.gu-inv-c > span { font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.gu-inv-b { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+
+/* Botón «?» y su menú */
+.gu-btn { font-weight: 700; font-size: 15px; color: var(--ink); }
+.gu-menu { position: fixed; z-index: 92; padding: 8px; border-radius: 16px; background: #fff; border: 1px solid var(--line); box-shadow: 0 24px 50px -22px rgba(0, 0, 0, 0.45); animation: gu-entra 0.25s var(--ease) both; max-height: calc(100vh - 90px); overflow: auto; }
+.gu-menu-h { display: flex; flex-direction: column; padding: 8px 10px 10px; }
+.gu-menu-h b { font-family: var(--font-serif); font-size: 17px; font-weight: 500; }
+.gu-menu-h span { font-size: 12.5px; color: var(--muted); }
+.gu-op { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; border: 0; border-radius: 12px; background: none; text-align: left; cursor: pointer; color: var(--ink); }
+.gu-op:hover, .gu-op:focus-visible { background: var(--soft, #f6f4f1); outline: none; }
+.gu-op-c { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.gu-op-c b { font-size: 13.5px; font-weight: 600; }
+.gu-op-c span { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.gu-op-ok { flex: none; color: var(--accent); }
+.gu-op-nueva { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 10.5px; font-weight: 700; }
+.gu-reset { display: block; width: 100%; margin-top: 4px; padding: 10px; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font-size: 12px; color: var(--muted); cursor: pointer; border-radius: 0 0 10px 10px; }
+.gu-reset:hover { color: var(--ink); }
+@media (max-width: 960px) { .gu-inv { right: 12px; bottom: 90px; } }
+@media (prefers-reduced-motion: reduce) {
+  .gu-spot, .gu-globo, .gu-inv, .gu-menu, .gu-puntos i { transition: none; animation: none; }
+  .gu-haz { animation: none; }
+}
+html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }

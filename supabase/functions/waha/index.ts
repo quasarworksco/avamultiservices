@@ -169,8 +169,12 @@ async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones 
     const up = await db.storage.from('chat').upload(path, a.bytes, { contentType: a.tipo, upsert: false });
     if (!up.error) adjuntos.push({ path, nombre: a.nombre, tipo: a.tipo, tam: a.bytes.length });
   }
+  // Respuesta automática de la app WhatsApp Business (saludo o ausencia): sale del celular segundos después de que escribe
+  // el cliente. Nadie escribe un texto largo tan rápido, así que no es una persona: no debe pausar al bot.
+  const segs = prev?.ultimo_entrante_at ? (fecha.getTime() - new Date(prev.ultimo_entrante_at).getTime()) / 1000 : -1;
+  const autoApp = fromMe && !op.historial && segs >= 0 && segs <= 12 && texto.length >= 40;
   const ins = await db.from('mensajes_chat').insert({ conversacion_id: conv.id, direccion: fromMe ? 'saliente' : 'entrante', texto: texto.slice(0, 4000),
-    estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos }).select('id').single();
+    estado: fromMe ? 'enviado' : 'entregado', externo_id: externo, created_at: fecha.toISOString(), adjuntos, automatico: autoApp }).select('id').single();
   if (ins.error) { if (ins.error.code === '23505') return false; throw new Error('mensaje: ' + ins.error.message); }
   // Mensajes atrasados (WhatsApp los entrega tarde tras una desconexión): se guardan y cuentan como no leídos,
   // pero el bot, la IA y la respuesta automática no se disparan por ellos

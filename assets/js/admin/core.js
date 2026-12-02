@@ -337,7 +337,7 @@
       if (enlaceVencido) { enlaceVencido = false; history.replaceState(null, '', location.pathname); msg($('login-msg'), 'Ese enlace ya se usó o venció. Pide uno nuevo a quien te invitó.'); }
       return;
     }
-    var r = await sb.from('admins').select('user_id,email,nombre,rol,permisos,activo').eq('user_id', session.user.id).maybeSingle();
+    var r = await sb.from('admins').select('user_id,email,nombre,rol,permisos,activo,guias').eq('user_id', session.user.id).maybeSingle();
     if (r.error || !r.data || !r.data.activo) { show('view-denied'); return; }
     me = r.data;
     $('me-name').textContent = me.nombre || me.email;
