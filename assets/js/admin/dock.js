@@ -7,10 +7,10 @@
   var side = document.getElementById('menu-lateral'), fondo = document.querySelector('[data-menu-cerrar]');
   if (!dock || !side) return;
 
-  var PRIM = ['inicio', 'bandeja', 'solicitudes', 'clientes', 'pipelines', 'agenda', 'tareas', 'cobros'];
+  var PRIM = ['inicio', 'bandeja', 'llamadas', 'solicitudes', 'clientes', 'pipelines', 'agenda', 'tareas', 'cobros'];
   var CORTO = { bandeja: 'Mensajes', tareas: 'Pendientes', solicitudes: 'Solicitudes' };
   var GRUPOS = [
-    { g: 'trabajo', t: 'Trabajo', ic: 'i-grid', r: ['formularios', 'casos', 'llamadas', 'documentos'] },
+    { g: 'trabajo', t: 'Trabajo', ic: 'i-grid', r: ['formularios', 'casos', 'documentos'] },
     { g: 'marca', t: 'Marca', ic: 'i-sparkles', r: ['anuncios', 'sitio', 'contenido'] },
     { g: 'ajustes', t: 'Ajustes', ic: 'i-gear', r: ['equipo', 'ajustes'] }
   ];

@@ -6,6 +6,9 @@
 // - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
 //   Espera unos segundos por si la persona manda varios mensajes seguidos y contesta una sola vez.
 // - Desde el panel (permiso «mensajes»): { tipo: 'probar', mensajes: [{ de: 'cliente'|'bot', texto }] } simula la respuesta sin enviar nada.
+// - Memoria: usa lo que se recuerda de cada persona (conversaciones.memoria, lo escribe ia-mensajes) y lo que aprendió del equipo
+//   (bot_conocimiento). Cuando pasa un chat a una persona, guarda la pregunta; lo que el equipo conteste ahí se aprende.
+// - Cron { tipo: 'aprender' }: convierte esas respuestas del equipo en conocimiento general (sin datos personales).
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
@@ -95,6 +98,24 @@ function horarioAtencion(h: Record<string, string[]> = {}) {
   return Object.keys(h).sort().map((k) => `${N[Number(k)]} ${h[k][0]}–${h[k][1]}`).join('; ') || 'lunes a viernes';
 }
 
+/* ---------- Lo que aprendió del equipo ---------- */
+const PALABRAS_VACIAS = new Set('que de la el en y a los las un una por para con mi me se lo le es su al del como cuanto cuánto quiero necesito hola buenas tengo puedo hacer favor gracias the to and for you is a of my i'.split(' '));
+const claves = (t: string) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9ñ]+/).filter((w) => w.length > 2 && !PALABRAS_VACIAS.has(w));
+async function conocimiento(lista: Msg[]) {
+  const { data } = await db.from('bot_conocimiento').select('pregunta,respuesta,servicio,updated_at').eq('estado', 'activo').order('updated_at', { ascending: false }).limit(300);
+  const todo = data || [];
+  if (!todo.length) return '';
+  const ult = claves(lista.filter((m) => m.direccion === 'entrante').slice(-4).map((m) => m.texto).join(' '));
+  const puntos = todo.map((k, i) => {
+    const kw = new Set(claves(k.pregunta + ' ' + (k.servicio || '')));
+    let n = 0; ult.forEach((w) => { if (kw.has(w)) n += 2; else if ([...kw].some((x) => x.startsWith(w.slice(0, 5)))) n += 1; });
+    return { k, n: n + (i < 5 ? 0.5 : 0) };
+  }).sort((a, b) => b.n - a.n).slice(0, 10);
+  let total = 0;
+  return puntos.filter((x) => (total += x.k.pregunta.length + x.k.respuesta.length) < 5000)
+    .map((x) => `• P: ${x.k.pregunta}\n  R: ${x.k.respuesta}`).join('\n');
+}
+
 function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }) {
   const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).join('; ')}`).join('\n');
   const tel = cfg.negocio?.telefono || '(786) 816-2430';
@@ -111,6 +132,8 @@ REGLAS:
 - Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido y profesional, como mucho 1 emoji, sin firmar.
 - Si te preguntan si eres un robot o una persona, di con honestidad que eres el asistente virtual de AVA y que una persona del equipo puede atenderle si lo prefiere.
 - NO inventes precios, plazos, requisitos ni direcciones. Si preguntan el precio: depende de su caso; en la cita se revisa y se le da el precio exacto.
+- CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: si una responde lo que pregunta el cliente, úsala (aunque mencione precios, plazos o requisitos) con tus propias palabras y sin pasar el chat a una persona por eso.
+- LO QUE RECORDAMOS DE ESTA PERSONA viene de conversaciones anteriores: úsalo para no volver a preguntar lo que ya dijo y para retomar con naturalidad («¿cómo te fue con…?»), sin recitarlo.
 - NO des asesoría legal ni migratoria, ni garantices resultados (sobre todo en crédito e inmigración).
 - NUNCA pidas ni aceptes por chat números de Seguro Social, ITIN, tarjetas o cuentas. Si los manda, dile amablemente que no los comparta por aquí y que se ven en la cita.
 - Solo ofrece horarios que estén en HORARIOS LIBRES y escríbelos en formato amable (ej.: «miércoles 2 de diciembre a las 9:00 a. m.»). Nunca agendes un horario que no esté en la lista. Cada horario aparece como «HH:MM (hora amable)»: en el mensaje usa la hora amable (ej.: «2:00 p. m.», nunca «14:00 p. m.»).
@@ -141,11 +164,14 @@ const txt = (v: unknown, max: number) => typeof v === 'string' && v.trim() && !/
 type Msg = { direccion: string; texto: string; created_at?: string; adjuntos?: Record<string, any>[]; bot?: boolean; automatico?: boolean };
 async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<string, any>, lista: Msg[], citas: Record<string, any>[], libres: string[]) {
   const ahora = partes(new Date());
+  const saber = await conocimiento(lista).catch(() => '');
   const voz = (m: Msg) => (m.adjuntos || []).map((a) => a.transcripcion ? ` (nota de voz: «${a.transcripcion}»)` : '').join('');
   const charla = lista.map((m) => (m.direccion === 'entrante' ? 'Cliente: ' : (m.bot ? 'Asistente: ' : 'AVA: ')) + ocultar(String(m.texto || '') + voz(m)).slice(0, 1500)).join('\n');
   const contexto = [
     `Ahora en Texas: ${DIAS[ahora.dow]} ${ahora.dia} de ${MESES[ahora.mes]} de ${ahora.fecha.slice(0, 4)}, ${horaBonita(ahora.h, ahora.m)}.`,
     `Nombre en WhatsApp: ${conv.nombre || 'desconocido'}. Servicio de interés anotado: ${conv.servicio ? SERVICIOS[conv.servicio] || conv.servicio : 'ninguno'}.`,
+    'LO QUE RECORDAMOS DE ESTA PERSONA: ' + (conv.memoria ? ocultar(String(conv.memoria)).slice(0, 1500) : 'nada todavía (es la primera vez o no hay datos).'),
+    'CONOCIMIENTO DE AVA (respuestas del equipo):\n' + (saber || '(todavía nada)'),
     'CITAS DEL CONTACTO: ' + (citas.length ? citas.map((c) => `[id ${c.id}] ${cuandoTexto(c.inicio)} · ${c.servicio || ''} · ${c.estado}`).join(' | ') : 'ninguna'),
     'HORARIOS LIBRES (hora de Texas):\n' + horariosTexto(libres),
     '', 'Conversación (la más reciente al final):', charla
@@ -350,7 +376,10 @@ async function atender(convId: string, mensajeId: string) {
   if (ia.accion === 'humano') {
     // Se calla en este chat y te avisa
     const horas = Number(cfg.bot.pausa_humano_horas || 24);
-    await db.from('conversaciones').update({ bot_hasta: new Date(Date.now() + horas * 3600e3).toISOString() }).eq('id', convId);
+    // Lo que preguntó queda guardado: lo que el equipo conteste en este chat se convierte en conocimiento del bot
+    const pregunta = ('Motivo: ' + (ia.motivo || 'necesita una persona') + '\nEl cliente escribió: ' +
+      lista.filter((m) => m.direccion === 'entrante').slice(-3).map((m) => ocultar(String(m.texto || ''))).join(' / ')).slice(0, 1500);
+    await db.from('conversaciones').update({ bot_hasta: new Date(Date.now() + horas * 3600e3).toISOString(), bot_pregunta: pregunta, bot_pregunta_at: new Date().toISOString() }).eq('id', convId);
     const quien = nombreCompleto || conv.nombre || conv.contacto;
     await tarea(conv, 'Responder por WhatsApp a ' + quien, 'El asistente virtual pasó la conversación a una persona: ' + (ia.motivo || 'necesita atención') + '. Abre Mensajes para contestarle.');
     aviso = `${quien} necesita una persona: ${ia.motivo || 'revisa el chat'}. Abre Mensajes en el CRM.`;
@@ -358,6 +387,44 @@ async function atender(convId: string, mensajeId: string) {
   }
   if (respuesta) await enviar(conv, respuesta);
   if (aviso && cfg.bot.avisarme !== false) await avisarme(aviso);
+}
+
+/* ---------- Aprender de las respuestas del equipo ---------- */
+async function aprender() {
+  const listos = new Date(Date.now() - 15 * 60e3).toISOString();   // se espera a que el equipo termine de contestar
+  const { data: filas } = await db.from('bot_conocimiento').select('id,conversacion_id,crudo').eq('estado', 'procesando').lt('updated_at', listos).limit(5);
+  let aprendidas = 0, descartadas = 0;
+  for (const f of filas || []) {
+    const c = (f.crudo || {}) as Record<string, string>;
+    const prompt = `Una persona del equipo de AVA Multiservices le contestó a un cliente algo que el asistente virtual no supo responder.
+Convierte esto en conocimiento GENERAL que sirva para otros clientes. Responde SOLO un objeto JSON:
+- "util": true si la respuesta contiene información del negocio reutilizable (precios, requisitos, plazos, horarios, políticas, cómo se hace un trámite, qué documentos traer). false si es algo personal de ese cliente, un saludo, una cita puntual, o no tiene información útil.
+- "pregunta": la pregunta general que responde (ej.: «¿Cuánto cuesta preparar los taxes personales?»), sin nombres ni datos personales.
+- "respuesta": la respuesta general y fiel a lo que dijo el equipo, sin nombres, teléfonos, fechas de citas ni datos de ese cliente. Máximo 3 frases.
+- "servicio": uno de ${JSON.stringify(Object.keys(SERVICIOS))} o null.
+
+Lo que preguntó el cliente: ${ocultar(String(c.pregunta || '')).slice(0, 1500)}
+Lo que contestó el equipo: ${ocultar(String(c.respuesta || '')).slice(0, 3000)}`;
+    let j: Record<string, any> | null = null;
+    for (const modelo of MODELOS) {
+      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + K.GROQ, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: modelo, temperature: 0.1, max_tokens: 500, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: prompt }] }),
+        signal: AbortSignal.timeout(40000)
+      }).catch(() => null);
+      if (!r || !r.ok) continue;
+      try { j = JSON.parse((await r.json()).choices?.[0]?.message?.content || '{}'); break; } catch (_) { /* siguiente */ }
+    }
+    if (!j) break;   // la IA no está disponible: se intenta en la próxima vuelta
+    const preg = txt(j.pregunta, 600), resp = txt(j.respuesta, 2000);
+    if (j.util === true && preg && resp) {
+      await db.from('bot_conocimiento').update({ pregunta: preg, respuesta: resp, servicio: SERVICIOS[String(j.servicio)] ? j.servicio : null, estado: 'activo' }).eq('id', f.id);
+      await log('aprendio', true, 'Aprendió: ' + preg);
+      aprendidas++;
+    } else { await db.from('bot_conocimiento').delete().eq('id', f.id); descartadas++; }
+    if (f.conversacion_id) await db.from('conversaciones').update({ bot_pregunta: null, bot_pregunta_at: null }).eq('id', f.conversacion_id);
+  }
+  return { aprendidas, descartadas };
 }
 
 /* ---------- Probar sin enviar nada ---------- */
@@ -392,6 +459,7 @@ Deno.serve(async (req) => {
   if (dado && dado === (await db.rpc('cron_secreto')).data) {
     if (!K.GROQ || !K.WAHA_URL || !K.WAHA_API_KEY) return json(req, 200, { ok: false, motivo: 'Faltan claves (Groq o WAHA)' });
     if (b.tipo === 'probar') { try { return json(req, 200, await probar(b)); } catch (e) { return json(req, 200, { error: (e as Error).message }); } }
+    if (b.tipo === 'aprender') { try { return json(req, 200, await aprender()); } catch (e) { await log('error', false, 'Aprender: ' + (e as Error).message); return json(req, 200, { error: (e as Error).message }); } }
     if (b.tipo !== 'mensaje') return json(req, 400, { error: 'Acción no válida' });
     const trabajo = atender(String(b.conversacion_id || ''), String(b.mensaje_id || '')).catch(async (e) => { await log('error', false, (e as Error).message); });
     // @ts-ignore EdgeRuntime existe en Supabase
