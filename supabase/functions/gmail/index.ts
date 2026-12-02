@@ -80,7 +80,7 @@ function textoAHtml(t: string) {
 }
 // Avisos automáticos: llevan pie para darse de baja (Gmail y Outlook lo premian)
 const AUTOMATICOS = ['pipeline', 'cobro', 'formulario', 'ronda'];
-const KICKER: Record<string, string> = { cobro: 'Recordatorio de pago', formulario: 'Tu formulario', ronda: 'Avance de tu proceso', factura: 'Factura', recibo: 'Recibo de pago', propuesta: 'Propuesta' };
+const KICKER: Record<string, string> = { cobro: 'Recordatorio de pago', formulario: 'Tu formulario', ronda: 'Avance de tu proceso', factura: 'Factura', cita: 'Tu cita', recibo: 'Recibo de pago', propuesta: 'Propuesta' };
 const LOGO = SITIO + '/assets/img/correo/logo-correo.png';
 const F_TXT = "font-family:Arial,Helvetica,sans-serif";
 const F_SERIF = "font-family:Georgia,'Times New Roman',serif";
@@ -187,6 +187,13 @@ async function avisoInvalido(m: Record<string, any>): Promise<string | null> {
     const { data: s } = await db.from('solicitudes').select('estado,faltan').eq('id', k[1]).maybeSingle();
     if (!s || !['nuevo', 'en_proceso'].includes(s.estado)) return 'La solicitud ya no está abierta';
     if (Array.isArray(s.faltan) && !s.faltan.length) return 'Ya completó su formulario';
+  }
+  if (k[0] === 'citac') {
+    const { data: ci } = await db.from('citas').select('estado,inicio,email').eq('id', k[1]).maybeSingle();
+    if (!ci || !['solicitada', 'confirmada'].includes(ci.estado)) return 'La cita ya no está activa';
+    if (new Date(ci.inicio).getTime() < Date.now() + 15 * 60e3) return 'La cita ya pasó o está por empezar';
+    if (/^h\d+$/.test(k[2] || '') && Math.round(new Date(ci.inicio).getTime() / 1000) !== Number(k[2].slice(1))) return 'La cita cambió de hora';
+    if (String(ci.email || '').trim().toLowerCase() !== String(m.para || '').trim().toLowerCase()) return 'Cambió el correo de la cita';
   }
   if (k[0] === 'ronda') {
     const { data: o } = await db.from('oportunidades').select('estado').eq('id', k[1]).maybeSingle();
