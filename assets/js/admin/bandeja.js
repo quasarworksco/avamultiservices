@@ -269,7 +269,11 @@
       if (!document.body.contains(wrap)) { window.removeEventListener('resize', ajustar); return; }
       if (VENTANA) { wrap.style.height = window.innerHeight + 'px'; return; }
       var movil = window.innerWidth <= 960;
-      wrap.style.height = Math.max(movil ? 420 : 520, window.innerHeight - wrap.getBoundingClientRect().top - window.scrollY - (movil ? 92 : 18)) + 'px';
+      // En computadora termina justo encima de la barra flotante de abajo (sin scroll de la página)
+      var dock = document.getElementById('dock'), abajo = movil ? 92 : 18;
+      if (!movil && dock && getComputedStyle(dock).display !== 'none') abajo = window.innerHeight - dock.getBoundingClientRect().top + 14;
+      var arriba = wrap.getBoundingClientRect().top + window.scrollY;
+      wrap.style.height = Math.max(movil ? 420 : 360, window.innerHeight - arriba - abajo) + 'px';
     }
     window.addEventListener('resize', ajustar);
     requestAnimationFrame(ajustar);
