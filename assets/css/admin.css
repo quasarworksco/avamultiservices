@@ -2407,3 +2407,8 @@ html[data-tema="mono"] body { background: radial-gradient(circle at 1px 1px, rgb
 }
 @media (prefers-reduced-motion: reduce) { .as-fab::after { animation: none; opacity: 0; } .as-fab, .as-fab .icon, .as-fab b { transition: none; } }
 html[data-tema="mono"] .as-fab { background: radial-gradient(120% 120% at 30% 20%, #3a3a3a 0%, #111 55%, #000 100%); }
+
+/* Mensajes en computadora: la bandeja llena la pantalla hasta la barra de abajo, sin scroll de página */
+@media (min-width: 961px) {
+  .main:has(.inbox) { padding-bottom: 0; }
+}
