@@ -1,4 +1,5 @@
-/* Panel CRM — Pipelines del curso: Pipeline I (del lead al cliente cerrado) y Pipeline II (de la primera disputa al graduado).
+/* Panel CRM — Pipelines: Pipeline I (ventas de todos los servicios, del lead al cliente cerrado) y Pipeline II (reparación de crédito, de la primera disputa al graduado).
+   Los demás servicios siguen su avance en Casos.
    Las tarjetas avanzan solas con lo que pasa en el CRM (chats, citas, propuestas, pagos, contratos, disputas y reportes);
    aquí también se arrastran o se mueven con los botones de cada etapa. Si el lead responde, la secuencia automática se detiene. */
 (function () {
@@ -7,7 +8,7 @@
 
   // [clave, nombre, qué pasa, ícono, 'auto' | 'manual']
   var PIPES = {
-    venta: { n: 'Pipeline I', sub: 'Del lead al cliente cerrado', etapas: [
+    venta: { n: 'Pipeline I', sub: 'Ventas de todos los servicios, del lead al cliente cerrado', etapas: [
       ['lead', 'Lead nuevo', 'Llegó por la web, Instagram, WhatsApp o lo creaste tú. Sin mensajes.', 'i-inbox', 'manual'],
       ['conversando', 'En conversación', 'Respondió: la conversación sigue a mano', 'i-message', 'manual'],
       ['sin_respuesta', 'Nunca contestó', 'Ruta A · mensajes a las 12, 24 y 36 h', 'i-phone-off', 'auto'],
@@ -15,14 +16,14 @@
       ['seguimiento', 'Seguimiento', 'Días 2, 3, 7 y 30. Si no responde, pasa a Excluido', 'i-refresh', 'auto'],
       ['llamada', 'Llamada agendada', 'Eligió fecha y hora', 'i-phone', 'auto'],
       ['no_show', 'No llegó a la llamada', 'Ruta C · al momento, 12 h y 24 h con enlace para reagendar', 'i-clock', 'auto'],
-      ['analisis', 'Análisis y propuesta', 'Analizar el reporte y enviar la propuesta', 'i-gauge', 'manual'],
+      ['analisis', 'Análisis y propuesta', 'Revisar su caso y enviar la propuesta', 'i-gauge', 'manual'],
       ['propuesta', 'Seguimiento a la propuesta', 'Por WhatsApp o llamada hasta que decida', 'i-send', 'manual'],
       ['pago', 'Pago', 'Factura enviada; al pagar pasa solo a contrato', 'i-dollar', 'manual'],
       ['contrato', 'Formulario y contrato', 'Llena el formulario, sube documentos y firma', 'i-edit', 'auto'],
-      ['cerrado', 'Cerrado', 'Cliente ganado: pasa al Pipeline II', 'i-check', 'manual'],
+      ['cerrado', 'Cerrado', 'Cliente ganado: crédito pasa al Pipeline II; los demás servicios siguen en Casos', 'i-check', 'manual'],
       ['excluido', 'Excluido', 'No respondió o no quiere el servicio', 'i-x', 'manual']
     ] },
-    credito: { n: 'Pipeline II', sub: 'De la primera disputa al graduado', etapas: [
+    credito: { n: 'Pipeline II', sub: 'Reparación de crédito, de la primera disputa al graduado', etapas: [
       ['disputa', 'Disputa', 'Preparar y enviar las cartas de la ronda', 'i-edit', 'manual'],
       ['espera', 'Período de espera', '30 días · mensajes el día 10 y el 25', 'i-clock', 'auto'],
       ['reporte3b', 'Actualización 3B', 'Comparar el reporte de los 3 burós y decidir', 'i-trending', 'auto'],
@@ -32,12 +33,14 @@
       ['graduado', 'Graduado', 'Felicitación, reseña y referidos', 'i-party', 'auto']
     ] }
   };
+  // Igual que servicio_texto() de la base: cómo se nombra el servicio dentro de los mensajes
+  var SRV_TXT = { taxes: 'taxes', credito: 'reparación de crédito', llc: 'LLC', inmigracion: 'trámite de inmigración', notaria: 'trámite de notaría', contabilidad: 'contabilidad', plan_irs: 'plan de pago con el IRS', franchise_tax: 'Franchise Tax' };
   var CERRADAS = ['cerrado', 'excluido', 'graduado'];
   var OBJECIONES = { yo_te_aviso: 'Yo te aviso', tercero: 'Depende de un tercero', dinero: 'Tema dinero', otras_propuestas: 'Otras propuestas', no_califica: 'No califica', otra: 'Otra' };
   var TIPO_ALIADO = { realtor: 'Realtor', loan_officer: 'Loan officer', otro: 'Otro aliado' };
   function leer(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
   function guardarPref(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sin almacenamiento */ } }
-  var st = { tab: 'venta', buscar: '', historial: false, mes: A.hoyISO().slice(0, 7),
+  var st = { tab: 'venta', buscar: '', servicio: '', historial: false, mes: A.hoyISO().slice(0, 7),
     vista: leer('ava_pl_vista', innerWidth <= 960 ? 'lista' : 'tablero'), compacto: leer('ava_pl_compacto', '1') === '1' };
   var ui = {};
   function etapaDe(p, e) { return PIPES[p].etapas.filter(function (y) { return y[0] === e; })[0]; }
@@ -53,7 +56,7 @@
     render: function (cont, partes) {
       if (partes[0] && (PIPES[partes[0]] || ['reporte', 'aliados', 'auto'].indexOf(partes[0]) !== -1)) st.tab = partes[0];
       ui.acts = el('div', { class: 'acts' });
-      cont.appendChild(A.cabecera('Ventas', 'Pipelines', 'de crédito', [ui.acts]));
+      cont.appendChild(A.cabecera('Ventas', 'Pipelines', 'de ventas', [ui.acts]));
       ui.tabs = el('div', { class: 'tabs' });
       ui.body = el('div');
       cont.appendChild(ui.tabs); cont.appendChild(ui.body);
@@ -63,7 +66,7 @@
 
   function pintarTabs() {
     ui.tabs.innerHTML = ''; ui.acts.innerHTML = '';
-    [['venta', 'Pipeline I · Ventas'], ['credito', 'Pipeline II · Disputas'], ['reporte', 'Reporte'], ['aliados', 'Aliados'], ['auto', 'Mensajes y reglas']].forEach(function (t) {
+    [['venta', 'Pipeline I · Ventas'], ['credito', 'Pipeline II · Crédito'], ['reporte', 'Reporte'], ['aliados', 'Aliados'], ['auto', 'Mensajes y reglas']].forEach(function (t) {
       ui.tabs.appendChild(el('button', { type: 'button', class: 'tab' + (st.tab === t[0] ? ' on' : ''), onclick: function () { st.tab = t[0]; history.replaceState(null, '', '#/pipelines/' + t[0]); pintarTabs(); } }, [t[1]]));
     });
     ui.body.innerHTML = '';
@@ -88,7 +91,15 @@
     var buscar = el('input', { class: 'input sm search', type: 'search', placeholder: 'Buscar por nombre o teléfono…', value: st.buscar, 'aria-label': 'Buscar' });
     var hist = el('input', { type: 'checkbox' }); hist.checked = st.historial;
     var resumen = el('div', { class: 'pl-resumen' });
+    // Pipeline I: ver todos los servicios o solo uno
+    var filtroSrv = el('select', { class: 'input sm pl-srv', 'aria-label': 'Servicio' }, [el('option', { value: '', text: 'Todos los servicios' })]
+      .concat(A.serviciosVisibles().map(function (k) { return el('option', { value: k, text: A.SERVICIOS[k].label }); }))
+      .concat([el('option', { value: '-', text: 'Sin servicio definido' })]));
+    filtroSrv.value = st.servicio;
+    filtroSrv.addEventListener('change', function () { st.servicio = filtroSrv.value; pintar(); });
     box.appendChild(el('div', { class: 'tools pl-tools' }, [buscar, el('label', { class: 'pl-toggle' }, [hist, el('span', { text: 'Ver todo el historial (no solo los últimos 30 días de ' + (pipe === 'venta' ? 'cerrados y excluidos' : 'graduados') + ')' })]),
+      pipe === 'venta' ? filtroSrv : null,
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { agregarCliente(pipe, cargar); } }, [A.icon('i-user-plus'), el('span', { text: 'Agregar cliente del CRM' })]),
       pipe === 'venta' ? el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { nuevoLead(cargar); } }, [A.icon('i-plus'), el('span', { text: 'Nuevo lead' })]) : null]));
     box.appendChild(el('p', { class: 'muted pl-sub' }, [P.n + ' · ' + P.sub + '. ', el('span', { class: 'pl-tag auto', text: 'Automático' }), ' manda sus mensajes solo; ', el('span', { class: 'pl-tag', text: 'Manual' }), ' lo llevas tú. Las tarjetas avanzan solas y también puedes arrastrarlas. Si el lead responde, su secuencia se detiene.']));
     box.appendChild(resumen);
@@ -145,7 +156,7 @@
     }
     function pintar() {
       var t = st.buscar.trim().toLowerCase(), dig = t.replace(/\D/g, '');
-      var vis = lista.filter(function (o) { return !t || (o.nombre || '').toLowerCase().indexOf(t) !== -1 || (dig.length >= 3 && (o.telefono || '').replace(/\D/g, '').indexOf(dig) !== -1); });
+      var vis = lista.filter(function (o) { return pipe !== 'venta' || !st.servicio || (st.servicio === '-' ? !o.servicio : o.servicio === st.servicio); }).filter(function (o) { return !t || (o.nombre || '').toLowerCase().indexOf(t) !== -1 || (dig.length >= 3 && (o.telefono || '').replace(/\D/g, '').indexOf(dig) !== -1); });
       var sl = tab.scrollLeft;
       tab.innerHTML = ''; mapa.innerHTML = '';
       tab.className = st.vista === 'lista' ? 'pl-lista' : 'pl-board';
@@ -329,7 +340,8 @@
     cuerpo.push(el('div', { class: 'fi-grid pl-det' }, [
       campo('etapa', 'Etapa', etapa),
       campo('nombre', 'Nombre', inp('nombre')), campo('telefono', 'Teléfono', inp('telefono', 'tel')), campo('email', 'Email', inp('email', 'email')),
-      campo('servicio', 'Servicio', sel('servicio', A.serviciosVisibles().map(function (k) { return [k, A.SERVICIOS[k].label]; }), 'Sin definir')),
+      o.pipeline === 'credito' ? campo('ciclo', 'Ronda', sel('ciclo', Array.apply(null, Array(Math.max(12, o.ciclo || 1))).map(function (x, i) { return [String(i + 1), 'Ronda ' + (i + 1)]; })))
+        : campo('servicio', 'Servicio', sel('servicio', A.serviciosVisibles().map(function (k) { return [k, A.SERVICIOS[k].label]; }), 'Sin definir')),
       campo('origen', 'Origen del lead', sel('origen', Object.keys(A.ORIGENES).map(function (k) { return [k, A.ORIGENES[k]]; }), 'Sin definir')),
       campo('aliado_id', 'Aliado que lo refirió', sel('aliado_id', aliados.map(function (a) { return [a.id, a.nombre + ' · ' + TIPO_ALIADO[a.tipo]]; }), 'Ninguno')),
       campo('valor', 'Valor de la propuesta (USD)', inp('valor', 'number')),
@@ -360,8 +372,9 @@
     }
     pie.push(el('button', { class: 'btn btn-dark', type: 'button', onclick: async function () {
       var d = {};
-      ['etapa', 'nombre', 'telefono', 'email', 'servicio', 'origen', 'aliado_id', 'objecion', 'asignado_a', 'notas'].forEach(function (k) { d[k] = f[k].value.trim() || null; });
+      ['etapa', 'nombre', 'telefono', 'email', 'servicio', 'origen', 'aliado_id', 'objecion', 'asignado_a', 'notas'].forEach(function (k) { if (f[k]) d[k] = f[k].value.trim() || null; });
       d.etapa = d.etapa || o.etapa;
+      if (f.ciclo) d.ciclo = Number(f.ciclo.value) || o.ciclo || 1;
       d.valor = f.valor.value === '' ? null : Number(f.valor.value);
       if (d.valor != null && !(d.valor >= 0)) { A.toast('Revisa el valor de la propuesta.', 'error'); return; }
       var u = await sb.from('oportunidades').update(d).eq('id', o.id);
@@ -407,6 +420,81 @@
     await sb.from('oportunidades').update({ siguiente_servicio: srv }).eq('id', o.id);
     await sb.from('oportunidades').insert({ pipeline: 'venta', etapa: 'conversando', nombre: o.nombre, telefono: o.telefono, email: o.email, cliente_id: o.cliente_id, servicio: srv, origen: 'referido', aliado_id: o.aliado_id, asignado_a: o.asignado_a, notas: 'Cliente de crédito interesado en ' + A.SERVICIOS[srv].label + '.' });
     A.cerrarDrawer(); A.toast('Etiqueta «' + etiqueta + '» puesta y lead nuevo en el Pipeline I.', 'ok'); alCambiar();
+  }
+
+  /* Poner en el pipeline a un cliente que ya está en el CRM, en la etapa (y ronda) que le toca.
+     Si la etapa manda un mensaje «al entrar», se puede mandar ahora o guardarlo sin avisarle. */
+  async function agregarCliente(pipe, alGuardar) {
+    var res = await Promise.all([A.clientesBasicos(), cfgPipelines()]);
+    var clientes = res[0] || [], cfg = res[1] || {};
+    if (!clientes.length) { A.toast('Todavía no hay clientes en el CRM.', 'error'); return; }
+    var credito = pipe === 'credito';
+    var etapas = PIPES[pipe].etapas.filter(function (e) { return e[0] !== 'excluido'; });
+    var campos = [{ k: 'cliente_id', label: 'Cliente', type: 'select', full: true, options: [['', 'Elige un cliente…']] },
+      { k: 'etapa', label: 'Etapa en la que va', type: 'select', value: credito ? 'disputa' : 'conversando', options: etapas.map(function (e, i) { return [e[0], (i + 1) + '. ' + e[1]]; }) }];
+    if (credito) campos.push({ k: 'ciclo', label: 'Ronda', type: 'select', value: '1', options: Array.apply(null, Array(12)).map(function (x, i) { return [String(i + 1), 'Ronda ' + (i + 1)]; }) });
+    else campos.push({ k: 'servicio', label: 'Servicio', type: 'select', value: 'credito', options: A.serviciosVisibles().map(function (k) { return [k, A.SERVICIOS[k].label]; }) },
+      { k: 'valor', label: 'Valor estimado (USD)', type: 'number', min: '0', step: '0.01' });
+    var avisar = el('input', { type: 'checkbox' }); avisar.checked = true;
+    var vista = el('div', { class: 'pl-agr-msg' });
+    var extra = el('div', { class: 'pl-agr' }, [el('label', { class: 'pl-toggle' }, [avisar, el('span', { text: 'Mandarle ahora el mensaje automático de esta etapa' })]), vista,
+      el('small', { class: 'muted', text: 'Los mensajes siguientes de la etapa salen a su hora, contando desde hoy. Si solo lo estás ordenando y no quieres escribirle, desmarca la casilla.' })]);
+    var m = A.modal({
+      titulo: 'Agregar cliente al ' + PIPES[pipe].n + (credito ? ' · Crédito' : ''), ok: 'Agregar', campos: campos, extra: extra,
+      guardar: async function (d, aviso) {
+        if (!d.cliente_id) { A.msg(aviso, 'Elige el cliente.'); return false; }
+        if (d.valor != null && !(d.valor >= 0)) { A.msg(aviso, 'Revisa el valor.'); return false; }
+        var r = await sb.rpc('pipeline_agregar_cliente', { p_cliente: d.cliente_id, p_pipeline: pipe, p_etapa: d.etapa, p_ciclo: Number(d.ciclo) || 1,
+          p_servicio: credito ? 'credito' : d.servicio, p_valor: d.valor, p_avisar: avisar.checked });
+        if (r.error) {
+          var ya = /Ya está en este pipeline \(etapa: ([^)]+)\)/.exec(r.error.message || '');
+          A.msg(aviso, ya ? 'Este cliente ya tiene una tarjeta abierta aquí, en «' + nombreEtapa(pipe, ya[1]) + '». Ábrela y cámbiale la etapa' + (credito ? ' o la ronda' : '') + ' desde ahí.' : 'No se pudo agregar.');
+          return false;
+        }
+        A.toast('Agregado en «' + nombreEtapa(pipe, d.etapa) + '»' + (credito ? ' · ronda ' + (d.ciclo || 1) : '') + (avisar.checked && mensajeAlEntrar() ? '. Su mensaje quedó en la cola.' : '.'), 'ok');
+        alGuardar();
+      }
+    });
+    // Buscador arriba de la lista de clientes
+    var selCli = m.inputs.cliente_id;
+    var buscar = el('input', { class: 'input sm', type: 'search', placeholder: 'Buscar por nombre, teléfono o email…', 'aria-label': 'Buscar cliente', autocomplete: 'off' });
+    selCli.parentNode.insertBefore(buscar, selCli);
+    function llenar() {
+      var t = buscar.value.trim().toLowerCase(), dig = t.replace(/\D/g, ''), antes = selCli.value;
+      var hay = clientes.filter(function (c) {
+        return !t || A.nombreDe(c).toLowerCase().indexOf(t) !== -1 || (c.email || '').toLowerCase().indexOf(t) !== -1 || (dig.length >= 3 && (c.telefono || '').replace(/\D/g, '').indexOf(dig) !== -1);
+      });
+      selCli.innerHTML = '';
+      selCli.appendChild(el('option', { value: '', text: hay.length ? (t ? hay.length + ' encontrado(s) · elige uno…' : 'Elige un cliente…') : 'Nadie coincide con la búsqueda' }));
+      hay.slice(0, 300).forEach(function (c) { selCli.appendChild(el('option', { value: c.id, text: A.nombreDe(c) + (c.telefono ? ' · ' + c.telefono : '') })); });
+      if (hay.length === 1) selCli.value = hay[0].id; else if (antes && hay.some(function (c) { return c.id === antes; })) selCli.value = antes;
+    }
+    buscar.addEventListener('input', llenar);
+    llenar();
+    if (innerWidth > 760) buscar.focus();
+    // Muestra qué mensaje le llegaría al entrar a la etapa elegida
+    function mensajeAlEntrar() {
+      if (!cfg.activo) return '';
+      var e = cfg[pipe] && cfg[pipe][m.inputs.etapa.value];
+      if (!e || !e.auto) return '';
+      var p = (e.pasos || []).filter(function (x) { return Number(x.h) === 0; })[0];
+      if (!p) return '';
+      var ronda = credito ? Number(m.inputs.ciclo.value) || 1 : 1, srv = credito ? 'credito' : m.inputs.servicio.value;
+      return (m.inputs.etapa.value === 'espera' && ronda > 1 && p.texto_n) || (p.textos && p.textos[srv]) || p.texto || '';
+    }
+    function previa() {
+      var t = mensajeAlEntrar(), c = clientes.filter(function (x) { return x.id === selCli.value; })[0];
+      vista.innerHTML = '';
+      avisar.closest('label').hidden = !t;
+      if (!t) { vista.appendChild(el('p', { class: 'muted', text: cfg.activo ? 'Esta etapa no manda mensaje al entrar.' : 'Las automatizaciones de los pipelines están apagadas (Mensajes y reglas).' })); return; }
+      var srv = credito ? 'credito' : m.inputs.servicio.value;
+      var txt = t.replace(/\{nombre\}/g, c ? (c.nombre || '').split(' ')[0] : '{nombre}').replace(/\{ronda\}/g, credito ? m.inputs.ciclo.value : '1')
+        .replace(/\{servicio\}/g, SRV_TXT[srv] || 'trámite');
+      vista.appendChild(el('div', { class: 'pl-agr-burbuja' + (avisar.checked ? '' : ' off') }, [el('small', { class: 'muted', text: avisar.checked ? 'Le llegará por WhatsApp:' : 'No se le enviará:' }), el('p', { text: txt })]));
+    }
+    ['etapa', 'ciclo', 'servicio', 'cliente_id'].forEach(function (k) { if (m.inputs[k]) m.inputs[k].addEventListener('change', previa); });
+    avisar.addEventListener('change', previa);
+    previa();
   }
 
   function nuevoLead(alGuardar) {
@@ -561,12 +649,12 @@
         el('p', { class: 'muted', text: !integ.whatsapp ? 'Cuando WhatsApp esté conectado se podrán enviar solos. Mientras tanto esperan en «Por enviar».'
           : wa && wa.envio_automatico ? 'Apagado: esperan en «Por enviar» para que tú los apruebes. Encendido: salen solos de lunes a sábado de 9 a 7, con pausas, y como máximo uno cada 10 horas por persona.'
           : 'Además hay que encender «Envío automático» en Bandeja → Automáticos. Mientras esté apagado, todo espera en «Por enviar».' })])]),
-      el('p', { class: 'muted', style: 'font-size:12px', text: 'Variables: {nombre} {servicio} {link_citas} {link_portal} {link_resena} {ronda}' }),
+      el('p', { class: 'muted', style: 'font-size:12px', text: 'Variables: {nombre} {servicio} {link_citas} {link_portal} {link_resena} {ronda}. En el Pipeline I cada mensaje tiene un texto general y, si quieres, una versión distinta por servicio (crédito, taxes, LLC…).' }),
       puede ? guardando : el('div', { class: 'alert warn', text: 'Solo la administradora puede cambiar estos mensajes.' })
     ]));
     if (!puede) swSolos.querySelector('input').disabled = true;
 
-    function editorPasos(c, etapa) {
+    function editorPasos(c, etapa, pipe) {
       var lista = el('div', { class: 'pl-pasos' });
       function pintar() {
         lista.innerHTML = '';
@@ -594,6 +682,27 @@
             tn.addEventListener('input', function () { p.texto_n = tn.value; guardar(); });
             hijos.splice(1, 0, el('small', { class: 'muted', text: 'Ronda 1:' }));
             hijos.push(el('small', { class: 'muted', text: 'Ronda 2 en adelante:' }), tn);
+          }
+          // Pipeline I: texto distinto según el servicio del lead (si no hay, va el texto general)
+          if (pipe === 'venta') {
+            var srvSel = el('select', { class: 'input sm', 'aria-label': 'Servicio' }, A.serviciosVisibles().map(function (k) { return el('option', { value: k, text: A.SERVICIOS[k].label }); }));
+            var srvTxt = el('textarea', { class: 'input', rows: 3, maxlength: 1000, disabled: !puede, placeholder: 'Vacío = usa el texto general' });
+            var srvRes = el('span');
+            var conVar = function () { return Object.keys(p.textos || {}).filter(function (k) { return (p.textos[k] || '').trim() && A.SERVICIOS[k]; }); };
+            var resumirSrv = function () { var v = conVar(); srvRes.textContent = v.length ? 'Versión por servicio: ' + v.map(function (k) { return A.SERVICIOS[k].corto; }).join(', ') + ' ✓' : 'Versión por servicio (opcional)'; };
+            var verSrv = function () { srvTxt.value = (p.textos && p.textos[srvSel.value]) || ''; };
+            var vs = conVar(); if (vs.length) srvSel.value = vs[0];
+            srvSel.addEventListener('change', verSrv);
+            srvTxt.addEventListener('input', function () {
+              p.textos = p.textos || {};
+              if (srvTxt.value.trim()) p.textos[srvSel.value] = srvTxt.value; else delete p.textos[srvSel.value];
+              if (!Object.keys(p.textos).length) delete p.textos;
+              resumirSrv(); guardar();
+            });
+            verSrv(); resumirSrv();
+            txt.placeholder = 'Texto general: para los servicios que no tengan su propia versión';
+            hijos.push(el('details', { class: 'pl-correo' }, [el('summary', null, [A.icon('i-message', 'icon-sm'), srvRes]),
+              el('small', { class: 'muted', text: 'Si el lead es de este servicio, recibe este texto en vez del general.' }), srvSel, srvTxt]));
           }
           // Versión por correo (opcional): sale por Gmail a la vez que el WhatsApp, o sola si no tiene teléfono
           var asu = el('input', { class: 'input sm', maxlength: 200, disabled: !puede, placeholder: 'Asunto del correo', 'aria-label': 'Asunto del correo' }); asu.value = p.asunto || '';
@@ -626,7 +735,7 @@
         var modo = el('span', { text: c.auto ? 'Automático' : 'Manual' });
         function pintarCuerpo() {
           cuerpoEt.innerHTML = '';
-          if (c.auto) cuerpoEt.appendChild(editorPasos(c, e[0]));
+          if (c.auto) cuerpoEt.appendChild(editorPasos(c, e[0], p));
         }
         card.appendChild(el('div', { class: 'pl-auto' }, [
           el('div', { class: 'pl-auto-h' }, [el('span', { class: 'pl-n', text: i + 1 }), el('div', { style: 'flex:1;min-width:0' }, [el('b', { text: e[1] }), el('small', { class: 'muted', style: 'display:block', text: e[2] })]),

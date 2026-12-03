@@ -76,17 +76,17 @@
       ]
     },
     pipelines: {
-      nombre: 'Pipelines', desc: 'Seguir a cada prospecto hasta que contrata y las rondas de crédito.', ruta: 'pipelines/venta', perm: 'clientes|casos|mensajes',
+      nombre: 'Pipelines', desc: 'Seguir a cada prospecto de cualquier servicio hasta que contrata, y las rondas de crédito.', ruta: 'pipelines/venta', perm: 'clientes|casos|mensajes',
       en: /^#\/pipelines(\/(venta|credito))?\/?$/,
       pasos: [
-        { t: 'Pipelines: de prospecto a cliente', x: 'Aquí sigues a cada persona desde que escribe hasta que contrata (Pipeline I) y, en crédito, cada ronda de disputas hasta que se gradúa (Pipeline II).' },
-        { sel: '.tabs', t: 'Las pestañas', x: '«Pipeline I · Ventas» y «Pipeline II · Disputas» son los tableros. En «Reporte» ves tus números, en «Aliados» quién te refiere clientes y en «Mensajes y reglas» decides qué mensaje automático sale en cada etapa.' },
-        { sel: '.pl-tools', t: 'Buscar y agregar', x: 'Busca a alguien por nombre o teléfono. Con «Nuevo lead» agregas a una persona a mano; los que escriben por WhatsApp o llenan la página web entran solos.' },
+        { t: 'Pipelines: de prospecto a cliente', x: 'Aquí sigues a cada persona, de cualquier servicio, desde que escribe hasta que contrata (Pipeline I). En reparación de crédito sigues además cada ronda de disputas hasta que se gradúa (Pipeline II). Los demás servicios siguen su avance en Casos.' },
+        { sel: '.tabs', t: 'Las pestañas', x: '«Pipeline I · Ventas» y «Pipeline II · Crédito» son los tableros. En «Reporte» ves tus números, en «Aliados» quién te refiere clientes y en «Mensajes y reglas» decides qué mensaje automático sale en cada etapa.' },
+        { sel: '.pl-tools', t: 'Buscar y agregar', x: 'Busca a alguien por nombre o teléfono y filtra por servicio. Con «Nuevo lead» agregas a una persona nueva; con «Agregar cliente del CRM» pones a alguien que ya es cliente en la etapa (y ronda) que le toca. Los que escriben por WhatsApp o llenan la página web entran solos.' },
         { sel: '.pl-sub', t: 'Automático o manual', x: 'Las etapas marcadas «Automático» mandan sus mensajes solas; las «Manual» las llevas tú. Si la persona contesta, su secuencia se detiene para que no le lleguen mensajes de más.' },
         { sel: '.pl-barra', t: 'Tablero o lista', x: 'Cambia entre tablero y lista, y encoge las etapas vacías para ver más a la vez.' },
         { sel: '.pl-nav', t: 'Mapa de etapas', x: 'Toca una etapa para saltar a ella, o suelta ahí una tarjeta para moverla sin desplazarte.' },
         { sel: '.pl-card', t: 'La tarjeta', x: 'Cada tarjeta es una persona: qué servicio le interesa y cuándo sale su próximo mensaje. Tócala para ver el detalle o moverla de etapa. Cuando agenda una cita, pasa sola a la etapa de llamada.' },
-        { sel: '.tabs .tab', texto: 'Mensajes y reglas', t: 'Mensajes y reglas', x: 'Aquí cambias el texto de cada mensaje automático y cuánto tiempo espera antes de enviarse.' }
+        { sel: '.tabs .tab', texto: 'Mensajes y reglas', t: 'Mensajes y reglas', x: 'Aquí cambias el texto de cada mensaje automático y cuánto tiempo espera antes de enviarse. En el Pipeline I cada mensaje puede tener una versión distinta por servicio.' }
       ]
     },
     agenda: {
