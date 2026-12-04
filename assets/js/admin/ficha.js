@@ -11,6 +11,42 @@
   var RESULTADOS = { pendiente: 'Pendiente', eliminado: 'Eliminado', corregido: 'Corregido', verificado: 'Verificado', sin_respuesta: 'Sin respuesta' };
   var ESTADO_CFPB = { preparada: 'Preparada', enviada: 'Enviada', en_revision: 'En revisión', respondida: 'Respondida', cerrada: 'Cerrada' };
 
+  /* Fechas de la ficha siempre como MM/DD/AAAA (se guardan como AAAA-MM-DD) */
+  function mdyF(v) {
+    if (!v) return '';
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+    if (m && String(v).length === 10) return m[2] + '/' + m[3] + '/' + m[1];
+    var d = new Date(v); if (isNaN(d)) return String(v);
+    var p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: 'numeric' }).format(d);
+    return p;
+  }
+  function isoDeMdy(t) {
+    t = String(t || '').trim(); if (!t) return '';
+    var m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})$/.exec(t);
+    if (!m) return null;
+    var y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), mo = Number(m[1]), da = Number(m[2]);
+    var d = new Date(Date.UTC(y, mo - 1, da));
+    if (d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== da || y < 1900 || y > 2100) return null;
+    return y + '-' + String(mo).padStart(2, '0') + '-' + String(da).padStart(2, '0');
+  }
+  // Campo de fecha que acepta MM/DD/AAAA (pone las barras solo) y entrega AAAA-MM-DD
+  function fechaInput(iso, alCambiar, extra) {
+    var i = el('input', Object.assign({ class: 'input sm fi-fecha', type: 'text', inputmode: 'numeric', maxlength: 10, placeholder: 'MM/DD/AAAA', autocomplete: 'off' }, extra || {}));
+    i.value = mdyF(iso);
+    i.addEventListener('input', function () {
+      // Si escribe las barras se respeta (4/5/2026); si solo escribe números se ponen solas (04052026 → 04/05/2026)
+      if (!/^(\d+|\d{2}\/\d+|\d{2}\/\d{2}\/\d*)$/.test(i.value)) return;
+      var dig = i.value.replace(/\D/g, '').slice(0, 8);
+      i.value = dig.length > 4 ? dig.slice(0, 2) + '/' + dig.slice(2, 4) + '/' + dig.slice(4) : dig.length > 2 ? dig.slice(0, 2) + '/' + dig.slice(2) : dig;
+    });
+    i.addEventListener('change', function () {
+      var v = isoDeMdy(i.value);
+      if (v === null) { i.classList.add('mal'); A.toast('Escribe la fecha como MM/DD/AAAA (mes/día/año).', 'error'); return; }
+      i.classList.remove('mal'); i.value = mdyF(v); alCambiar(v);
+    });
+    return i;
+  }
+
   A.vista('ficha', {
     permiso: 'casos',
     render: function (cont, partes) { if (partes[0]) pintar(cont, partes[0]); else A.ir('casos'); }
@@ -91,6 +127,12 @@
 
     /* 01 Datos del cliente + puntajes */
     function campoCliente(clave, tipo, extra) {
+      if (tipo === 'date') return fechaInput(c[clave], async function (v) {
+        var cambio = {}; cambio[clave] = v || null;
+        var u = await sb.from('clientes').update(cambio).eq('id', c.id);
+        if (u.error) { A.toast('No se pudo guardar el dato del cliente.', 'error'); return; }
+        c[clave] = cambio[clave]; A.limpiarClientes(); estado.textContent = 'Guardado ✓';
+      }, { 'aria-label': 'Fecha' });
       var inp = el('input', Object.assign({ class: 'input sm', type: tipo || 'text', maxlength: 200 }, extra || {})); inp.value = c[clave] || '';
       inp.addEventListener('change', async function () {
         var cambio = {}; cambio[clave] = inp.value.trim() || null;
@@ -101,8 +143,7 @@
       return inp;
     }
     function fila(label, hijos) { return el('div', { class: 'fi-kv-f' }, [el('span', { class: 'fi-kv-k', text: label }), el('div', { class: 'fi-kv-v' }, hijos)]); }
-    var inicio = el('input', { class: 'input sm', type: 'date' }); inicio.value = k.fecha_inicio || '';
-    inicio.addEventListener('change', async function () { var u = await sb.from('casos').update({ fecha_inicio: inicio.value || null }).eq('id', k.id); if (!u.error) { k.fecha_inicio = inicio.value; estado.textContent = 'Guardado ✓'; } });
+    var inicio = fechaInput(k.fecha_inicio, async function (v) { var u = await sb.from('casos').update({ fecha_inicio: v || null }).eq('id', k.id); if (!u.error) { k.fecha_inicio = v; estado.textContent = 'Guardado ✓'; } });
     var asesor = el('select', { class: 'input sm' }, [el('option', { value: '', text: 'Sin asignar' })].concat(equipo.map(function (m) { return el('option', { value: m.user_id, text: m.nombre || m.email || 'Equipo' }); })));
     asesor.value = k.responsable || '';
     asesor.addEventListener('change', async function () { var u = await sb.from('casos').update({ responsable: asesor.value || null }).eq('id', k.id); if (!u.error) { k.responsable = asesor.value || null; estado.textContent = 'Guardado ✓'; } });
@@ -174,6 +215,80 @@
       el('div', { class: 'fi-bloque' }, [el('h3', { text: 'Puntajes' }), tablaPuntajes(ctx)])
     ]));
 
+    /* SmartCredit: acceso y estado del monitor. La contraseña se guarda protegida y solo la ve quien tiene «Datos sensibles» */
+    if (k.servicio === 'credito') {
+      var sm = fd.smart = fd.smart || {};
+      var hoyISO = A.hoyISO();
+      var aviso = el('div');
+      function pintarAviso() {
+        aviso.innerHTML = '';
+        var vencido = sm.proximo_cobro && sm.proximo_cobro < hoyISO && sm.estado !== 'Cancelada';
+        var pronto = sm.proximo_cobro && !vencido && sm.estado !== 'Cancelada' && (new Date(sm.proximo_cobro + 'T12:00:00') - new Date(hoyISO + 'T12:00:00')) / 864e5 <= 5;
+        if (!vencido && !pronto && sm.estado !== 'Vencida') return;
+        aviso.appendChild(el('div', { class: 'alert ' + (vencido || sm.estado === 'Vencida' ? 'error' : 'warn'), style: 'margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between' }, [
+          el('span', { text: vencido || sm.estado === 'Vencida' ? 'El monitor de SmartCredit está vencido' + (sm.proximo_cobro ? ' (cobro del ' + mdyF(sm.proximo_cobro) + ')' : '') + '. Sin monitor activo no se puede ver el reporte actualizado.' : 'El monitor se cobra el ' + mdyF(sm.proximo_cobro) + '. Recuérdale al cliente que tenga fondos.' }),
+          vencido || sm.estado === 'Vencida' ? el('button', { class: 'btn btn-dark btn-sm', type: 'button', text: 'Pasar a «Monitor vencido»', onclick: async function () {
+            var op = await sb.from('oportunidades').select('id,etapa').eq('pipeline', 'credito').eq('estado', 'abierta').eq('cliente_id', c.id).limit(1).maybeSingle();
+            if (op.error || !op.data) { A.toast('Este cliente no tiene tarjeta abierta en III · Crédito.', 'error'); return; }
+            if (op.data.etapa === 'monitor') { A.toast('Su tarjeta ya está en «Monitor vencido».'); return; }
+            var u = await sb.from('oportunidades').update({ etapa: 'monitor' }).eq('id', op.data.id);
+            A.toast(u.error ? 'No se pudo mover la tarjeta.' : 'Tarjeta movida a «Monitor vencido». Empiezan sus recordatorios.', u.error ? 'error' : 'ok');
+          } }) : null]));
+      }
+      function fechaSmart(clave) { return fechaInput(sm[clave], function (v) { sm[clave] = v; if (clave === 'proximo_cobro' && v >= hoyISO && sm.estado === 'Vencida') { sm.estado = 'Activa'; estSm.value = 'Activa'; } guardar(); pintarAviso(); }); }
+      var correoSm = el('input', { class: 'input sm', type: 'email', maxlength: 200, autocomplete: 'off' }); correoSm.value = sm.correo || '';
+      correoSm.addEventListener('input', function () { sm.correo = correoSm.value.trim(); guardar(); });
+      var contrato = el('select', { class: 'input sm' }, [['', '—'], ['si', 'Sí'], ['no', 'No']].map(function (x) { return el('option', { value: x[0], text: x[1] }); }));
+      contrato.value = sm.bajo_contrato || '';
+      contrato.addEventListener('change', function () { sm.bajo_contrato = contrato.value; guardar(); });
+      var estSm = el('select', { class: 'input sm' }, ['Activa', 'Vencida', 'Cancelada'].map(function (x) { return el('option', { value: x, text: x }); }));
+      estSm.value = sm.estado || 'Activa';
+      estSm.addEventListener('change', function () { sm.estado = estSm.value; guardar(); pintarAviso(); });
+      var notasSm = el('textarea', { class: 'input', rows: 2, maxlength: 2000 }); notasSm.value = sm.notas || '';
+      notasSm.addEventListener('input', function () { sm.notas = notasSm.value; guardar(); });
+      // Contraseña
+      var tieneClave = !!(ctx.protegido || {}).smart_clave, claveVista = null;
+      var celdaClave = el('div', { class: 'fi-prot' }), accClave = el('div', { class: 'fi-prot-acc', style: 'margin-top:6px' });
+      function pintarClave() {
+        celdaClave.textContent = claveVista != null ? (claveVista || '—') : tieneClave ? '•••••••• (protegida)' : '—';
+        celdaClave.classList.toggle('visto', claveVista != null);
+        accClave.innerHTML = '';
+        if (!A.puede('sensibles')) { accClave.appendChild(el('span', { class: 'muted', text: 'Solo la ve quien tiene el permiso «Datos sensibles».' })); return; }
+        if (tieneClave) accClave.appendChild(el('button', { class: 'mini-btn', type: 'button', text: claveVista != null ? 'Ocultar' : 'Ver contraseña', onclick: async function () {
+          if (claveVista != null) { claveVista = null; pintarClave(); return; }
+          var v = await sb.rpc('smartcredit_clave_ver', { p_caso: k.id });
+          if (v.error) { A.toast('No se pudo ver la contraseña.', 'error'); return; }
+          claveVista = v.data || ''; pintarClave();
+          setTimeout(function () { if (claveVista != null) { claveVista = null; pintarClave(); } }, 60000);
+        } }));
+        if (claveVista) accClave.appendChild(el('button', { class: 'mini-btn', type: 'button', text: 'Copiar', onclick: function () { navigator.clipboard.writeText(claveVista).then(function () { A.toast('Contraseña copiada.'); }); } }));
+        accClave.appendChild(el('button', { class: 'mini-btn', type: 'button', text: tieneClave ? 'Cambiar' : 'Guardar contraseña', onclick: function () {
+          A.modal({ titulo: 'Contraseña de SmartCredit', ok: 'Guardar', campos: [{ k: 'clave', label: 'Contraseña (vacío = borrarla)', type: 'password', max: 200, full: true }],
+            extra: el('p', { class: 'muted', style: 'margin-top:10px;font-size:12.5px', text: 'Se guarda aparte de la ficha, no sale en la ficha impresa y queda registrado quién la ve o la cambia.' }),
+            guardar: async function (d, av) {
+              var u = await sb.rpc('smartcredit_clave_guardar', { p_caso: k.id, p_clave: d.clave || '' });
+              if (u.error) { A.msg(av, 'No se pudo guardar.'); return false; }
+              tieneClave = !!d.clave; claveVista = null; ctx.protegido = Object.assign({}, ctx.protegido, { smart_clave: tieneClave }); pintarClave(); A.toast('Contraseña guardada.');
+            } });
+        } }));
+        accClave.appendChild(el('span', { class: 'muted', text: claveVista != null ? 'Queda registrado que la viste. Se oculta sola en 1 minuto.' : '' }));
+      }
+      pintarClave(); pintarAviso();
+      ficha.appendChild(seccion('SC', 'SmartCredit', [
+        el('div', { class: 'fi-kv' }, [
+          fila('Correo', [correoSm]),
+          fila('Contraseña', [celdaClave, accClave]),
+          fila('Bajo contrato de AVA', [contrato]),
+          fila('Fecha de inscripción', [fechaSmart('inscripcion')]),
+          fila('Próximo cobro del monitor', [fechaSmart('proximo_cobro')]),
+          fila('Fecha del último reporte', [fechaSmart('ultimo_reporte')]),
+          fila('Estado', [estSm]),
+          fila('Notas', [notasSm])
+        ]),
+        aviso
+      ]));
+    }
+
     /* 02 Cuentas a trabajar y 03 Inquiries a disputar: tablas de la planilla */
     function buroCorto(b) { return { equifax: 'EQ', experian: 'EX', transunion: 'TU', innovis: 'IN' }[b] || b; }
     var cuentas = fd.cuentas = fd.cuentas || [];
@@ -212,6 +327,8 @@
               inp = el('select', { class: 'input sm', 'aria-label': x.t }, x.opciones.map(function (o) { return el('option', { value: o, text: o || '—' }); }));
               inp.value = f[x.k] || '';
               inp.addEventListener('change', function () { f[x.k] = inp.value; guardar(); });
+            } else if (x.tipo === 'date') {
+              inp = fechaInput(f[x.k], function (v) { f[x.k] = v; guardar(); }, { 'aria-label': x.t });
             } else {
               inp = el('input', { class: 'input sm', type: x.tipo || 'text', maxlength: 160, placeholder: x.ph || '', 'aria-label': x.t });
               inp.value = f[x.k] || '';
@@ -238,10 +355,10 @@
 
     /* 04 Historial de disputas */
     ficha.appendChild(seccion('04', 'Historial de disputas', [tabla(['Fecha', 'Elemento disputado', 'Buró', 'Ronda', 'Resultado'], disp.map(function (d) {
-      return [A.fecha(d.fecha_envio), d.acreedor, (d.buro || '').replace(/^./, function (x) { return x.toUpperCase(); }), String(d.ronda), RESULTADOS[d.resultado] || d.resultado];
+      return [mdyF(d.fecha_envio), d.acreedor, (d.buro || '').replace(/^./, function (x) { return x.toUpperCase(); }), String(d.ronda), RESULTADOS[d.resultado] || d.resultado];
     }), 'Aún no hay disputas registradas. Se agregan desde el caso, en «Disputas».'),
       quejas.length ? el('div', { class: 'fi-bloque' }, [el('h3', { text: 'Quejas del CFPB' }), tabla(['Ronda', 'Fecha', 'Número', 'Burós', 'Estado'], quejas.map(function (q) {
-        return [String(q.ronda), A.fecha(q.fecha), q.numero || '', (q.buros || []).join(', '), ESTADO_CFPB[q.estado]];
+        return [String(q.ronda), mdyF(q.fecha), q.numero || '', (q.buros || []).join(', '), ESTADO_CFPB[q.estado]];
       }), '')]) : null]));
 
     /* 05 Notas (incluye el diagnóstico) */
@@ -254,7 +371,7 @@
     function pintarNotas() {
       notas.innerHTML = '';
       fd.notas.slice().reverse().forEach(function (n) {
-        notas.appendChild(el('div', { class: 'fi-nota-i' }, [el('div', { class: 'fi-nota-h' }, [el('b', { text: n.autor || 'Equipo' }), el('span', { class: 'muted', text: A.fecha(n.fecha.slice(0, 10)) }),
+        notas.appendChild(el('div', { class: 'fi-nota-i' }, [el('div', { class: 'fi-nota-h' }, [el('b', { text: n.autor || 'Equipo' }), el('span', { class: 'muted', text: mdyF(n.fecha.slice(0, 10)) }),
           el('button', { class: 'link-btn', type: 'button', text: 'Quitar', onclick: function () { if (!confirm('¿Quitar esta nota?')) return; fd.notas.splice(fd.notas.indexOf(n), 1); guardar(); pintarNotas(); } })]), el('p', { text: n.texto })]));
       });
     }
@@ -277,7 +394,7 @@
         el('div', { class: 'card-h' }, [el('h2', { class: 'fi-h', style: 'margin:0' }, ['Pagos del caso']),
           el('button', { class: 'mini-btn', type: 'button', text: 'Registrar pago', onclick: function () { A.registrarPago({ cliente_id: k.cliente_id, caso_id: k.id }, function () { A.ir('ficha/' + k.id); }); } })]),
         tabla(['Fecha', 'Concepto', 'Monto', 'Método'], pagos.map(function (p) {
-          return [A.fecha(p.fecha), p.nota || 'Pago #' + p.numero, A.dinero(p.monto), (A.METODOS || {})[p.metodo] || p.metodo];
+          return [mdyF(p.fecha), p.nota || 'Pago #' + p.numero, A.dinero(p.monto), (A.METODOS || {})[p.metodo] || p.metodo];
         }), 'Aún no hay pagos registrados en este caso.')
       ]));
     }
@@ -301,11 +418,13 @@
       t.appendChild(el('span', { class: 'lab', text: f[0] }));
       BUROS3.forEach(function (b) { var v = inicialActual(ctx.pts, b[0])[f[1]]; t.appendChild(el('span', { class: 'val', text: v != null ? v : '—' })); });
     });
-    var f = { fecha: el('input', { class: 'input sm', type: 'date', value: A.hoyISO(), 'aria-label': 'Fecha' }) };
+    var fechaP = A.hoyISO();
+    var f = { fecha: fechaInput(fechaP, function (v) { fechaP = v; }, { 'aria-label': 'Fecha' }) };
     BUROS3.forEach(function (b) { f[b[0]] = el('input', { class: 'input sm', type: 'number', min: '300', max: '850', placeholder: b[1], 'aria-label': b[1] }); });
     var form = el('form', { class: 'inline-form fi-pts-form', onsubmit: async function (e) {
       e.preventDefault();
-      var d = { caso_id: ctx.k.id, fecha: f.fecha.value || A.hoyISO() }, alguno = false, malo = false;
+      if (isoDeMdy(f.fecha.value) === null) { A.toast('Revisa la fecha (MM/DD/AAAA).', 'error'); return; }
+      var d = { caso_id: ctx.k.id, fecha: isoDeMdy(f.fecha.value) || fechaP || A.hoyISO() }, alguno = false, malo = false;
       BUROS3.forEach(function (b) { var v = f[b[0]].value.trim(); if (v) { var n = Number(v); if (!(n >= 300 && n <= 850)) malo = true; d[b[0]] = n; alguno = true; } });
       if (!alguno || malo) { A.toast('Escribe puntajes entre 300 y 850.', 'error'); return; }
       var ins = await sb.from('puntajes').insert(d);
@@ -339,10 +458,10 @@
     var inqP = (fd.inquiries || []).filter(function (x) { return llena(x, ['acreedor', 'fecha', 'buro', 'disputado', 'resultado']); })
       .map(function (x) { return [x.acreedor, x.fecha, x.buro, mdy(x.disputado), x.resultado]; });
     var dsp = ctx.disp.length ? '<table class="g"><tr><th>Fecha</th><th>Elemento disputado</th><th>Buró</th><th>Ronda</th><th>Resultado</th></tr>' + ctx.disp.map(function (d) {
-      return '<tr><td>' + esc(A.fecha(d.fecha_envio)) + '</td><td>' + esc(d.acreedor) + '</td><td>' + esc((d.buro || '').replace(/^./, function (x) { return x.toUpperCase(); })) + '</td><td>' + d.ronda + '</td><td>' + esc(RESULTADOS[d.resultado] || d.resultado) + '</td></tr>'; }).join('') + '</table>' : '<div class="tx">Sin disputas registradas.</div>';
+      return '<tr><td>' + esc(mdyF(d.fecha_envio)) + '</td><td>' + esc(d.acreedor) + '</td><td>' + esc((d.buro || '').replace(/^./, function (x) { return x.toUpperCase(); })) + '</td><td>' + d.ronda + '</td><td>' + esc(RESULTADOS[d.resultado] || d.resultado) + '</td></tr>'; }).join('') + '</table>' : '<div class="tx">Sin disputas registradas.</div>';
     var cfpb = ctx.quejas.length ? '<h3>Quejas del CFPB</h3><table class="g"><tr><th>Ronda</th><th>Fecha</th><th>Número</th><th>Burós</th><th>Estado</th></tr>' + ctx.quejas.map(function (q) {
-      return '<tr><td>' + q.ronda + '</td><td>' + esc(A.fecha(q.fecha)) + '</td><td>' + esc(q.numero) + '</td><td>' + esc((q.buros || []).join(', ')) + '</td><td>' + esc(ESTADO_CFPB[q.estado] || q.estado) + '</td></tr>'; }).join('') + '</table>' : '';
-    var obs = (fd.notas || []).map(function (n) { return '<p><b>' + esc(A.fecha(n.fecha.slice(0, 10))) + ' · ' + esc(n.autor) + ':</b> ' + esc(n.texto).replace(/\n/g, '<br>') + '</p>'; }).join('');
+      return '<tr><td>' + q.ronda + '</td><td>' + esc(mdyF(q.fecha)) + '</td><td>' + esc(q.numero) + '</td><td>' + esc((q.buros || []).join(', ')) + '</td><td>' + esc(ESTADO_CFPB[q.estado] || q.estado) + '</td></tr>'; }).join('') + '</table>' : '';
+    var obs = (fd.notas || []).map(function (n) { return '<p><b>' + esc(mdyF(n.fecha.slice(0, 10))) + ' · ' + esc(n.autor) + ':</b> ' + esc(n.texto).replace(/\n/g, '<br>') + '</p>'; }).join('');
     var html = '<h1>PLANILLA DE TRABAJO DEL CLIENTE</h1>' +
       '<h2>Datos del cliente</h2><table class="kv">' +
       kv('Cliente', A.nombreDe(c).toUpperCase()) +
@@ -351,7 +470,8 @@
       kv('Burós analizados', (fd.buros_analizados || []).join(' · ')) + kv('Correo cliente', c.email) +
       kv('Teléfono', c.telefono ? String(c.telefono).replace(/^\+?1?(\d{3})(\d{3})(\d{4})$/, '$1-$2-$3') : '') +
       kv('CFPB', prot('cfpb')) + kv('Correo secundario', prot('correo2')) +
-      kv('Asesor · Estado', [asesor ? asesor.nombre || asesor.email : '', fd.estado_cliente, k.fecha_inicio ? 'desde ' + A.fecha(k.fecha_inicio) : ''].filter(Boolean).join(' · ')) + '</table>' +
+      (fd.smart && (fd.smart.correo || fd.smart.proximo_cobro) ? kv('SmartCredit', [fd.smart.correo, fd.smart.estado, fd.smart.proximo_cobro ? 'próximo cobro ' + mdy(fd.smart.proximo_cobro) : '', fd.smart.ultimo_reporte ? 'último reporte ' + mdy(fd.smart.ultimo_reporte) : ''].filter(Boolean).join(' · ')) : '') +
+      kv('Asesor · Estado', [asesor ? asesor.nombre || asesor.email : '', fd.estado_cliente, k.fecha_inicio ? 'desde ' + mdyF(k.fecha_inicio) : ''].filter(Boolean).join(' · ')) + '</table>' +
       '<h3>Puntajes</h3>' + pts +
       '<h2>Cuentas a trabajar</h2>' + tablaP(['Acreedor', 'N° cuenta', 'Balance', 'Buró', 'Fecha', 'Disputado', 'Resultado'], cuentasP, 14) +
       '<h2>Inquiries a disputar</h2>' + tablaP(['Acreedor', 'Fecha', 'Buró', 'Disputado', 'Resultado'], inqP, 22) +
