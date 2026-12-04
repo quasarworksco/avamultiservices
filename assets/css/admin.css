@@ -2507,3 +2507,10 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .fi-fecha.mal { border-color: #c0392b; box-shadow: 0 0 0 2px rgba(192, 57, 43, .15); }
 .wa-fil.wa-fil2 { padding-top: 0; }
 .wa-fil:has(+ .wa-fil2) { border-bottom: 0; padding-bottom: 6px; }
+
+/* Interruptor del bot de WhatsApp (Dashboard y Ajustes) */
+.bot-sw { display: inline-flex; align-items: center; gap: 10px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.bot-sw > span:last-child { display: flex; flex-direction: column; line-height: 1.25; font-size: 13.5px; }
+.bot-sw small { font-size: 12px; }
+.bot-sw.on { border-color: var(--accent); }
+.bot-sw:has(input:disabled) { cursor: default; opacity: .85; }
