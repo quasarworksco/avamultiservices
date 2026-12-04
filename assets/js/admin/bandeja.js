@@ -10,7 +10,7 @@
     sms: { n: 'SMS', ic: 'i-message' }
   };
   var TIPOS = { aviso_etapa: 'Cambio de etapa', recordatorio_documentos: 'Documentos', recordatorio_pago: 'Recordatorio de pago', recordatorio_factura: 'Factura pendiente', factura_nueva: 'Factura nueva', cobro_atrasado: 'Cobro atrasado', recibo: 'Recibo', pipeline: 'Etapa', formulario_incompleto: 'Formulario incompleto', resumen_ronda: 'Avance del mes', baja: 'Confirmación de BAJA', recordatorio_cita: 'Cita', resena: 'Reseña de Google', campana: 'Campaña', franchise_tax: 'Franchise Tax', fuera_horario: 'Fuera de horario', manual: 'Manual' };
-  var st = { tab: 'chats', conv: null, canal: 'todos', etapa: 'todas' };
+  var st = { tab: 'chats', conv: null, canal: 'todos', etapa: 'todas', servicio: '' };
   var ui = {};
 
   /* ---------- Ventana aparte: solo los chats, sin el menú del panel ---------- */
@@ -196,7 +196,7 @@
     return el('span', { class: 'ch-pill ch-' + canal }, [logo(canal, 'icon-sm'), el('span', { text: (CANAL[canal] || CANAL.sms).n })]);
   }
   var ETAPAS = { nuevo: 'Nuevo', interesado: 'Interesado', cita: 'Cita agendada', cliente: 'Cliente', no_interesado: 'No interesado' };
-  var FILTROS_ETAPA = [['todas', 'Todas las etapas'], ['sin_responder', 'Sin responder'], ['seguimiento', 'Toca seguimiento'], ['calientes', 'Calientes (IA)'], ['prospectos', 'Prospectos activos'], ['nuevo', 'Nuevos'], ['interesado', 'Interesados'], ['cita', 'Con cita agendada'], ['cliente', 'Clientes'], ['no_interesado', 'No interesados']];
+  var FILTROS_ETAPA = [['todas', 'Todas las etapas'], ['sin_responder', 'Esperando respuesta nuestra'], ['seguimiento', 'Toca seguimiento'], ['calientes', 'Calientes (IA)'], ['prospectos', 'Prospectos activos'], ['nuevo', 'Nuevos'], ['interesado', 'Interesados'], ['cita', 'Con cita agendada'], ['cliente', 'Clientes'], ['no_interesado', 'No interesados']];
   // Escribió y nadie le ha contestado todavía
   // Qué tan interesado está, según la IA
   var TEMP = { caliente: ['i-flame', 'Caliente'], tibio: ['i-sun', 'Tibio'], frio: ['i-snow', 'Frío'] };
@@ -258,6 +258,12 @@
     var selEtapa = el('select', { class: 'wa-etapa', 'aria-label': 'Filtrar por etapa' }, FILTROS_ETAPA.map(function (f) { return el('option', { value: f[0], text: f[1] }); }));
     selEtapa.value = st.etapa;
     selEtapa.addEventListener('change', function () { st.etapa = selEtapa.value; pintarFiltros(); pintarLista(); });
+    // Filtro por servicio (la etiqueta del chat)
+    var selServ = el('select', { class: 'wa-etapa', 'aria-label': 'Filtrar por servicio' }, [el('option', { value: '', text: 'Todos los servicios' })]
+      .concat(A.serviciosVisibles().map(function (k) { return el('option', { value: k, text: A.SERVICIOS[k].label }); }))
+      .concat([el('option', { value: '-', text: 'Sin servicio' })]));
+    selServ.value = st.servicio || '';
+    selServ.addEventListener('change', function () { st.servicio = selServ.value; pintarLista(); });
     // Sincronizar con el celular (WhatsApp vinculado con WAHA)
     var sinc = integ.waha ? el('button', { type: 'button', class: 'wa-ib', title: 'Sincronizar con el celular: trae los chats recientes', 'aria-label': 'Sincronizar con el celular', onclick: function () { sincronizar(true); } }, [A.icon('i-refresh', 'icon-sm')]) : null;
     var ventanaBtn = VENTANA
@@ -270,6 +276,7 @@
     lista.appendChild(estadoSinc);
     lista.appendChild(el('div', { class: 'wa-buscar' }, [A.icon('i-search', 'icon-sm'), busca]));
     lista.appendChild(el('div', { class: 'wa-fil' }, [filtros, selEtapa]));
+    lista.appendChild(el('div', { class: 'wa-fil wa-fil2' }, [selServ]));
     lista.appendChild(items);
     wrap.appendChild(lista); wrap.appendChild(panel);
     box.appendChild(wrap);
@@ -326,6 +333,7 @@
     function pasa(c) {
       if (st.canal === 'no_leidos' ? !c.no_leidos : st.canal !== 'todos' && c.canal !== st.canal) return false;
       if (!pasaEtapa(c)) return false;
+      if (st.servicio && (st.servicio === '-' ? !!c.servicio : c.servicio !== st.servicio)) return false;
       var q = (st.busca || '').trim().toLowerCase();
       if (!q) return true;
       var qd = q.replace(/\D/g, '');
@@ -870,10 +878,15 @@
       else if (c.bot === 'apagado') txt = 'Asistente virtual apagado en este chat.';
       else if (cliente) txt = 'El asistente no contesta aquí: ya es cliente.';
       else if (pausa) { txt = 'Asistente en pausa hasta ' + new Date(c.bot_hasta).toLocaleString('es-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' porque lo atiende una persona.'; cls = 'pausa'; }
-      else { txt = 'El asistente virtual contesta este chat.'; cls = 'on'; }
+      else { txt = 'El asistente virtual contesta este chat' + (c.servicio === 'credito' ? ' (crédito: ofrece llamada).' : c.bot_cita ? ' (con cita activada).' : ' (sin ofrecer cita).'); cls = 'on'; }
       var acciones = [];
       if (botCfg.activo && !cliente) {
         if (pausa && c.bot !== 'apagado') acciones.push(el('button', { type: 'button', class: 'link-btn', text: 'Reactivar ahora', onclick: async function () { if (await guardarConv(c, { bot_hasta: null })) pintar(); } }));
+        // Fuera de crédito el bot no ofrece cita, salvo que se active para esta persona
+        if (c.servicio !== 'credito' && c.bot !== 'apagado') acciones.push(el('button', { type: 'button', class: 'link-btn', title: 'El bot solo ofrece cita en crédito. Actívala para esta persona si hace falta.', text: c.bot_cita ? 'Quitar cita' : 'Ofrecerle cita', onclick: async function () {
+          var v = !c.bot_cita;
+          if (await guardarConv(c, { bot_cita: v })) { A.toast(v ? 'El asistente le puede ofrecer cita a esta persona.' : 'El asistente ya no le ofrece cita.'); pintar(); }
+        } }));
         acciones.push(el('button', { type: 'button', class: 'link-btn', text: c.bot === 'apagado' ? 'Encender aquí' : 'Apagar aquí', onclick: async function () {
           var nuevo = c.bot === 'apagado' ? 'auto' : 'apagado';
           if (await guardarConv(c, nuevo === 'auto' ? { bot: nuevo, bot_hasta: null } : { bot: nuevo })) { A.toast(nuevo === 'auto' ? 'El asistente vuelve a contestar este chat.' : 'El asistente ya no contestará este chat.'); pintar(); }

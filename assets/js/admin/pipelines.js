@@ -888,6 +888,53 @@
     });
     verP(st.autoPipe);
 
+
+    /* Bot de WhatsApp por servicio: qué contesta según el servicio y a quién avisa */
+    var botR = await sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle();
+    if (!botR.error && botR.data && botR.data.valor) {
+      var bv = botR.data.valor, bs = bv.servicios = bv.servicios || {};
+      var bEstado = el('span', { class: 'muted fi-estado', text: '' }), bEspera = null;
+      var guardarBot = function () {
+        if (!puede) return;
+        clearTimeout(bEspera); bEstado.textContent = 'Guardando…';
+        bEspera = setTimeout(async function () {
+          // Se lee de nuevo y solo se cambian estos campos (los demás ajustes del bot se editan en la Bandeja)
+          var x = await sb.from('ajustes').select('valor').eq('clave', 'bot').single();
+          if (x.error || !x.data) { bEstado.textContent = 'No se pudo guardar'; return; }
+          var nuevo = Object.assign({}, x.data.valor, { servicios: bs, pregunta_servicio: bv.pregunta_servicio, cierre_precio: bv.cierre_precio, smartcredit_link: bv.smartcredit_link, aviso_whatsapp: bv.aviso_whatsapp });
+          var u = await sb.from('ajustes').update({ valor: nuevo }).eq('clave', 'bot');
+          bEstado.textContent = u.error ? 'No se pudo guardar' : 'Guardado ✓';
+        }, 700);
+      };
+      var campoBot = function (clave, label, tipo, ph) {
+        var i = tipo === 'textarea' ? el('textarea', { class: 'input', rows: 3, maxlength: 1000, disabled: !puede, placeholder: ph || '' }) : el('input', { class: 'input sm', type: tipo || 'text', maxlength: 300, disabled: !puede, placeholder: ph || '' });
+        i.value = bv[clave] || '';
+        i.addEventListener('input', function () { bv[clave] = i.value; guardarBot(); });
+        return el('label', { class: 'fi-campo' }, [el('span', { text: label }), i]);
+      };
+      var filasSrv = A.serviciosVisibles().concat(A.serviciosVisibles().indexOf('otro') === -1 ? ['otro'] : []).map(function (k) {
+        var x = bs[k] = bs[k] || { info: '', cita: k === 'credito' };
+        var t = el('textarea', { class: 'input', rows: 2, maxlength: 1000, disabled: !puede, placeholder: 'Qué es el servicio, en 1 o 2 frases (los documentos salen de Ajustes → Listas de documentos)' }); t.value = x.info || '';
+        t.addEventListener('input', function () { x.info = t.value; guardarBot(); });
+        var ch = el('input', { type: 'checkbox', disabled: !puede || k === 'credito' }); ch.checked = k === 'credito' ? true : !!x.cita;
+        ch.addEventListener('change', function () { x.cita = ch.checked; guardarBot(); });
+        return el('div', { class: 'pl-paso' }, [el('div', { class: 'pl-paso-h' }, [el('b', { text: A.SERVICIOS[k] ? A.SERVICIOS[k].label : 'Otro' }),
+          el('label', { class: 'pl-toggle', style: 'margin-left:auto' }, [ch, el('span', { text: k === 'credito' ? 'Ofrece llamada (siempre)' : 'Ofrecer cita' })])]), t]);
+      });
+      box.appendChild(el('div', { class: 'card', style: 'margin-top:14px' }, [
+        el('div', { class: 'card-h' }, [el('h3', { class: 't', text: 'Bot de WhatsApp por servicio' }), puede ? bEstado : null]),
+        el('p', { class: 'muted', text: 'Si el cliente no dice qué necesita, el bot le pide su nombre y el servicio; con su respuesta pone la etiqueta y mueve la tarjeta. En crédito comparte el enlace de SmartCredit y agenda la llamada. En los demás servicios da la información y los requisitos y avisa que una persona confirma el precio (te llega una tarea y un WhatsApp). Solo ofrece cita donde la actives, o si el cliente la pide. En cada chat de Mensajes puedes activar la cita solo para esa persona.' }),
+        el('div', { class: 'fi-grid' }, [
+          campoBot('pregunta_servicio', 'Primer mensaje cuando no se sabe el servicio', 'textarea'),
+          campoBot('cierre_precio', 'Cuando una persona confirma el precio'),
+          campoBot('smartcredit_link', 'Enlace de SmartCredit (para crédito)', 'url', 'https://…'),
+          campoBot('aviso_whatsapp', 'Avisar también a (WhatsApp de Adri u otra persona)', 'text', '214 555 0000, …')
+        ]),
+        el('div', { class: 'pl-pasos', style: 'margin-top:12px' }, filasSrv),
+        el('small', { class: 'muted', text: 'Puedes usar {link_smartcredit} en el texto de crédito. Estilo AVA: sin ¡ ni ¿ al inicio, tono de persona y mensajes cortos.' })
+      ]));
+    }
+
     // Reglas
     function numero(clave, label, def, max) {
       var i = el('input', { class: 'input sm', type: 'number', min: '1', max: String(max || 900), disabled: !puede, style: 'max-width:90px' }); i.value = cfg[clave] || def;
