@@ -1,6 +1,10 @@
 // Bot de WhatsApp de AVA (IA de Groq + WAHA).
 // Contesta SOLO a contactos nuevos y prospectos (nunca a clientes con trámites, ni a chats que está atendiendo una persona):
-//   entiende qué necesitan, resuelve dudas generales, pide el nombre, ofrece horarios libres y agenda la cita,
+//   primero averigua el nombre y el servicio (pone la etiqueta y la tarjeta pasa al pipeline que toca).
+//   Crédito: explica, manda el enlace de SmartCredit y agenda la llamada. Demás servicios: información y requisitos,
+//   y una persona confirma el precio (sin ofrecer cita, salvo que se active en ese chat o el cliente la pida).
+//   Los textos por servicio se editan en Pipelines → Mensajes y reglas (ajustes.bot.servicios).
+//   Resuelve dudas generales, pide el nombre, ofrece horarios libres y agenda la cita,
 //   registra a la persona en Clientes y mueve su etapa (chat y Pipelines). Si pide una persona, manda documentos,
 //   reclama o pregunta algo que no sabe, se calla en ese chat y te avisa (tarea + WhatsApp a tu número).
 // - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
@@ -18,7 +22,7 @@ const MODELOS = [Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile', 'opena
 const ZONA = 'America/Chicago';
 const MARCA = '🤖 *Asistente AVA*';
 const SERVICIOS: Record<string, string> = { taxes: 'Taxes', credito: 'Reparación de crédito', llc: 'Formación de LLC', inmigracion: 'Documentos migratorios', notaria: 'Notaría', contabilidad: 'Contabilidad', plan_irs: 'Plan de pago con el IRS', franchise_tax: 'Franchise Tax de Texas', otro: 'Otro' };
-const ACCIONES = ['ninguna', 'agendar', 'reagendar', 'cancelar_cita', 'registrar', 'humano', 'no_interesado'];
+const ACCIONES = ['ninguna', 'agendar', 'reagendar', 'cancelar_cita', 'registrar', 'humano', 'cotizar', 'no_interesado'];
 const OBJECIONES = ['yo_te_aviso', 'tercero', 'dinero', 'otras_propuestas', 'no_califica', 'otra'];
 
 function cors(req: Request) {
@@ -118,7 +122,7 @@ async function conocimiento(lista: Msg[]) {
     .map((x) => `• P: ${x.k.pregunta}\n  R: ${x.k.respuesta}`).join('\n');
 }
 
-function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }) {
+function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }, conv: Record<string, any> = {}) {
   // Seguro Social, ITIN y cuentas bancarias nunca se piden por chat: se dan en la cita
   const SENSIBLE = /seguro social|\bssn\b|\bitin\b|cuenta bancaria|routing/i;
   const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).filter((d: string) => !SENSIBLE.test(String(d))).join('; ')}`).join('\n');
@@ -129,15 +133,15 @@ Horario de atención (hora de Texas): ${horarioAtencion(cfg.citas?.horario)}. Ca
 Documentos que suelen pedirse por servicio (el cliente los ENVÍA por este WhatsApp, no los trae; el número de Seguro Social, ITIN y datos bancarios NO se piden por chat, se ven en la cita):
 ${docs}
 ${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
-TU TRABAJO: atender a personas nuevas o prospectos. Entiende qué necesitan, responde dudas generales, y llévalos a agendar una cita (consulta) con AVA.
-Pasos naturales: saluda (solo la primera vez), pregunta qué servicio necesita si no lo dijo, pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de la lista HORARIOS LIBRES), pregunta una sola vez si tiene correo para enviarle la confirmación y, cuando elija horario, agéndalo.
+${porServicio(cfg.bot, conv)}
 
 REGLAS:
-- Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido y profesional, como mucho 1 emoji, sin firmar.
+- Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido, con tono de persona y no de robot, sin firmar.
+- ESTILO AVA (en español): sin signos de apertura, nunca ¡ ni ¿; solo el signo al final («Hola Liz! Cómo estás?»). Saluda con el nombre: «Hola {nombre}!». Cierres que usamos: «Siempre a tu orden 🙏🏻» o «Estoy pendiente 🙏🏻». Si dices dos ideas, sepáralas con una línea en blanco: se envían como 2 mensajes.
 - Si te preguntan si eres un robot o una persona, di con honestidad que eres el asistente virtual de AVA y que una persona del equipo puede atenderle si lo prefiere.
-- NO inventes precios, plazos, requisitos ni direcciones. Si preguntan el precio: depende de su caso; en la cita se revisa y se le da el precio exacto.
+- NO inventes precios, plazos, requisitos ni direcciones. Si preguntan el precio: en crédito, depende de su caso y en la llamada se revisa; en los demás servicios, una persona del equipo le confirma el precio (accion "cotizar").
 - CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: si una responde lo que pregunta el cliente, úsala (aunque mencione precios, plazos o requisitos) con tus propias palabras y sin pasar el chat a una persona por eso.
-- LO QUE RECORDAMOS DE ESTA PERSONA viene de conversaciones anteriores: úsalo para no volver a preguntar lo que ya dijo y para retomar con naturalidad («¿cómo te fue con…?»), sin recitarlo.
+- LO QUE RECORDAMOS DE ESTA PERSONA viene de conversaciones anteriores: úsalo para no volver a preguntar lo que ya dijo y para retomar con naturalidad («cómo te fue con…?»), sin recitarlo.
 - DOCUMENTOS: el cliente NO tiene que traer nada en persona. Todo (reporte de crédito, identificación, formularios, W-2, etc.) lo envía por este mismo WhatsApp como foto o PDF. Nunca digas «trae», «lleva» ni «tráelo a la cita»: di «envíanoslo por aquí» o «mándanos por este WhatsApp».
 - NO des asesoría legal ni migratoria, ni garantices resultados (sobre todo en crédito e inmigración).
 - NUNCA pidas ni aceptes por chat números de Seguro Social, ITIN, tarjetas o cuentas. Si los manda, dile amablemente que no los comparta por aquí y que se ven en la cita.
@@ -145,7 +149,8 @@ REGLAS:
 - Para agendar necesitas al menos su nombre (y de preferencia el apellido) y el horario elegido. Si el cliente acepta un horario pero falta el nombre, pídelo primero (accion "ninguna").
 - CORREO (opcional): una sola vez, junto con la petición del nombre o al ofrecer los horarios, pregunta si tiene correo electrónico para enviarle la confirmación y el recordatorio, aclarando que si no tiene no pasa nada (ej.: «Si tienes correo, compártemelo para enviarte la confirmación; si no, no hay problema»). NUNCA retrases ni condiciones la cita por el correo: si ya eligió horario y tienes su nombre, agenda aunque no lo haya dado. Si dice que no tiene, lo ignora o ya lo preguntaste antes en la conversación, no vuelvas a pedirlo. Si escribe un correo en cualquier momento, ponlo en "email".
 - Si ya tiene una cita (ver CITAS DEL CONTACTO) y quiere cambiarla, usa "reagendar"; si quiere cancelarla, "cancelar_cita".
-- Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
+- Usa "cotizar" cuando ya le diste la información y los requisitos de un servicio que NO es crédito, o pregunta el precio de ese servicio: en "respuesta" dile que una persona del equipo le confirma el precio. Una persona sigue la conversación.
+- Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: no entiendes lo que quiere, pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
 - Usa "no_interesado" si dice claramente que ya no le interesa; despídete con amabilidad en "respuesta" (nunca la dejes vacía en ese caso).
 - Si dice que lo pensará o que luego avisa («yo te aviso», «lo consulto»), contesta corto y amable dejando la puerta abierta (accion "ninguna", objecion no aplica).
 - Si el último mensaje solo agradece o confirma («gracias», «ok», 👍) y no hace falta decir nada más, deja "respuesta" vacía.
@@ -168,6 +173,26 @@ function ocultar(t: string) {
 const txt = (v: unknown, max: number) => typeof v === 'string' && v.trim() && !/^null$/i.test(v.trim()) ? v.trim().slice(0, max) : null;
 
 type Msg = { direccion: string; texto: string; created_at?: string; adjuntos?: Record<string, any>[]; bot?: boolean; automatico?: boolean };
+// Cómo atender según el servicio del chat (textos editables en Mensajes y reglas)
+function porServicio(bot: Cfg, conv: Record<string, any>) {
+  const S = (bot.servicios || {}) as Record<string, { info?: string; cita?: boolean }>;
+  const link = String(bot.smartcredit_link || '').trim();
+  const info = (k: string) => String(S[k]?.info || '').replace(/\{link_smartcredit\}/g, link || '(el enlace de SmartCredit te lo manda una persona del equipo)').trim();
+  const srv = conv.servicio && SERVICIOS[conv.servicio] ? String(conv.servicio) : null;
+  const citaSrv = (k: string) => k === 'credito' ? S.credito?.cita !== false : !!S[k]?.cita;
+  const citaAqui = !!conv.bot_cita;
+  const pregunta = String(bot.pregunta_servicio || 'Hola! Gracias por escribirle a AVA Multiservices 😊\n\nCompárteme tu nombre y en qué te podemos ayudar: Crédito, Taxes, LLC, Inmigración, Notaría u Otro 🙏🏻');
+  const cierre = String(bot.cierre_precio || 'Una persona de nuestro equipo te confirma el precio en un momento. Siempre a tu orden 🙏🏻');
+  const lista = Object.keys(SERVICIOS).filter((k) => info(k)).map((k) => `- ${SERVICIOS[k]}: ${info(k)}${k !== 'credito' && (citaSrv(k) || citaAqui) ? ' (en este servicio SÍ puedes ofrecer cita)' : ''}`).join('\n');
+  return `TU TRABAJO: atender a personas nuevas o prospectos y responder según el servicio que necesitan.
+SERVICIO DE ESTE CHAT: ${srv ? SERVICIOS[srv] : 'todavía no se sabe'}.
+1) PRIMERO EL SERVICIO: si no sabes qué servicio necesita y no lo dice en sus mensajes, tu respuesta es pedir su nombre y darle las opciones, casi con este texto: «${pregunta}». Si ya dijo su nombre, no se lo vuelvas a pedir. Apenas diga el servicio, ponlo en "servicio".
+2) CRÉDITO: explica en pocas palabras y comparte el enlace de SmartCredit si lo tienes. Ofrece una llamada corta para revisar su caso: pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de HORARIOS LIBRES), pregunta una sola vez si tiene correo para la confirmación y, cuando elija horario, agéndalo.
+3) LOS DEMÁS SERVICIOS: responde con la información básica del servicio y los documentos que pide (de la lista de abajo), corto, y dile que una persona del equipo le confirma el precio («${cierre}»), con accion "cotizar". ${citaAqui ? 'En este chat SÍ puedes ofrecer cita.' : 'NO ofrezcas cita ni horarios (salvo en los servicios marcados abajo). Si el cliente pide una cita directamente, ahí sí ofrécele horarios y agéndala.'}
+INFORMACIÓN POR SERVICIO (la escribió AVA; úsala con tus palabras):
+${lista || '(sin textos todavía)'}`;
+}
+
 async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<string, any>, lista: Msg[], citas: Record<string, any>[], libres: string[]) {
   const ahora = partes(new Date());
   const saber = await conocimiento(lista).catch(() => '');
@@ -186,7 +211,7 @@ async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<stri
   for (const modelo of MODELOS) {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', headers: { Authorization: 'Bearer ' + K.GROQ, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: modelo, temperature: 0.35, max_tokens: 700, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sistema(cfg) }, { role: 'user', content: contexto }] }),
+      body: JSON.stringify({ model: modelo, temperature: 0.35, max_tokens: 700, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: sistema(cfg, conv) }, { role: 'user', content: contexto }] }),
       signal: AbortSignal.timeout(40000)
     });
     const res = await r.json().catch(() => ({}));
@@ -232,6 +257,7 @@ async function elegible(conv: Record<string, any>, cfg: Cfg) {
   for (const o of ops || []) {
     if (o.pipeline === 'credito' && o.estado === 'abierta') return 'cliente de crédito';
     if (o.pipeline === 'venta' && (o.estado === 'ganada' || ['pago', 'contrato', 'cerrado'].includes(o.etapa))) return 'ya está cerrando';
+    if (o.pipeline === 'servicios' && o.estado === 'abierta' && ['cotizacion', 'seguimiento_cot', 'pago_inicial', 'documentos'].includes(o.etapa)) return 'ya tiene cotización';
   }
   if (conv.cliente_id) {
     const { count } = await db.from('casos').select('id', { count: 'exact', head: true }).eq('cliente_id', conv.cliente_id);
@@ -246,8 +272,10 @@ async function elegible(conv: Record<string, any>, cfg: Cfg) {
 /* ---------- Enviar como lo haría una persona ---------- */
 // Las respuestas largas se mandan en dos mensajes, como escribe una persona
 function partir(t: string) {
-  if (t.length < 170) return [t];
-  const parrafos = t.split(/\n{2,}/);
+  const parrafos = t.split(/\n[ \t]*\n/).map((x) => x.trim()).filter(Boolean);
+  // Con una línea en blanco siempre sale en 2 mensajes (estilo AVA)
+  if (parrafos.length === 2) return parrafos;
+  if (t.length < 170 && parrafos.length < 2) return [t];
   if (parrafos.length > 1) {
     let mejor = 1, dif = Infinity;
     for (let i = 1; i < parrafos.length; i++) { const d = Math.abs(parrafos.slice(0, i).join('\n\n').length - t.length / 2); if (d < dif) { dif = d; mejor = i; } }
@@ -282,17 +310,19 @@ async function enviarUno(conv: Record<string, any>, texto: string, primero: bool
   if (fila && ext) await db.from('mensajes_chat').update({ externo_id: String(ext) }).eq('id', fila.id).is('externo_id', null);
   await db.from('conversaciones').update({ ultimo_texto: texto.slice(0, 200), ultimo_at: new Date().toISOString() }).eq('id', conv.id);
 }
+// Aviso por WhatsApp a la dueña y a quien atiende los chats (bot.aviso_whatsapp: uno o varios números)
 async function avisarme(texto: string) {
   try {
-    const { data: aj } = await db.from('ajustes').select('valor').eq('clave', 'asistente').maybeSingle();
-    let destino = String(aj?.valor?.whatsapp || '').replace(/\D/g, '');
-    if (!destino) {
+    const { data: aj } = await db.from('ajustes').select('clave,valor').in('clave', ['asistente', 'bot']);
+    const v = Object.fromEntries((aj || []).map((x) => [x.clave, x.valor || {}])) as Record<string, Record<string, any>>;
+    let duena = String(v.asistente?.whatsapp || '').replace(/\D/g, '');
+    if (!duena) {
       const s = await fetch(K.WAHA_URL + '/api/sessions/' + K.WAHA_SESSION, { headers: { 'X-Api-Key': K.WAHA_API_KEY }, signal: AbortSignal.timeout(15000) }).then((r) => r.json()).catch(() => ({}));
-      destino = String(s?.me?.id || '').split('@')[0].replace(/\D/g, '');
+      duena = String(s?.me?.id || '').split('@')[0].replace(/\D/g, '');
     }
-    if (!destino) return;
-    if (destino.length === 10) destino = '1' + destino;
-    await waha('/api/sendText', { session: K.WAHA_SESSION, chatId: destino + '@c.us', text: MARCA + '\n' + texto });
+    const extra = String(v.bot?.aviso_whatsapp || '').split(/[,;\n]+/).map((x) => x.replace(/\D/g, '')).filter((x) => x.length >= 10);
+    const destinos = [...new Set([duena, ...extra].filter(Boolean).map((d) => d.length === 10 ? '1' + d : d))];
+    for (const d of destinos) await waha('/api/sendText', { session: K.WAHA_SESSION, chatId: d + '@c.us', text: MARCA + '\n' + texto }).catch(() => null);
   } catch (_) { /* el aviso no es indispensable */ }
 }
 async function tarea(conv: Record<string, any>, titulo: string, detalle: string) {
@@ -391,7 +421,7 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
   }
   const en = esIngles(lista);
   let respuesta = ia.respuesta;
-  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : '¡Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. 🙌';
+  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : 'Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. Siempre a tu orden 🙏🏻';
   const nombreCompleto = [ia.nombre, ia.apellidos].filter(Boolean).join(' ') || null;
 
   // Datos que dio: nombre, correo y servicio quedan en el chat y en su tarjeta del pipeline
@@ -414,7 +444,7 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
     const valido = inicio && libres.includes(inicio.toISOString());
     const cambia = ia.accion === 'reagendar' ? citas.find((c) => c.id === ia.cita_id) || citas[0] : null;
     if (!valido) {
-      respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join(en ? '; ' : '; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?');
+      respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join(en ? '; ' : '; ') + (en ? '. Which one works for you?' : '. Cuál te queda mejor?');
     } else {
       // El correo pudo darlo en un mensaje anterior: queda en su tarjeta del pipeline
       let email = ia.email;
@@ -426,14 +456,14 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
         p_email: email, p_servicio: servLabel, p_notas: ia.motivo, p_crear_cliente: cfg.bot.crear_clientes !== false, p_cancelar: cambia?.id || null });
       if (error) {
         respuesta = /ocupado/.test(error.message)
-          ? (en ? 'That time was just taken. These are open: ' : 'Ese horario se acaba de ocupar. Tengo libres: ') + libres.filter((x) => x !== inicio!.toISOString()).slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + (en ? '. Which one works for you?' : '. ¿Cuál te queda mejor?')
-          : (en ? 'I could not book it right now; a person from our team will write to you shortly to confirm. 🙏' : 'No pude agendarla en este momento; una persona del equipo te escribe enseguida para confirmarla. 🙏');
+          ? (en ? 'That time was just taken. These are open: ' : 'Ese horario se acaba de ocupar. Tengo libres: ') + libres.filter((x) => x !== inicio!.toISOString()).slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + (en ? '. Which one works for you?' : '. Cuál te queda mejor?')
+          : (en ? 'I could not book it right now; a person from our team will write to you shortly to confirm. 🙏' : 'No pude agendarla en este momento; una persona del equipo te escribe enseguida para confirmarla 🙏🏻');
         if (!/ocupado/.test(error.message)) { ia.accion = 'humano'; ia.motivo = 'No se pudo agendar: ' + error.message; }
         else ia.accion = 'ninguna';
       } else {
         const nombre = (ia.nombre || conv.nombre || '').split(' ')[0];
         const conf = en ? `✅ ${cambia ? 'Changed! ' : 'Done! '}${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio!.toISOString(), true)} (Texas time).`
-          : `✅ ¡Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó ${cambia ? 'cambiada para el' : 'para el'} ${cuandoTexto(inicio!.toISOString())} (hora de Texas).`;
+          : `✅ Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó ${cambia ? 'cambiada para el' : 'para el'} ${cuandoTexto(inicio!.toISOString())} (hora de Texas).`;
         respuesta = conf + (respuesta ? '\n\n' + respuesta : '');
         aviso = `Nueva cita por WhatsApp${cambia ? ' (cambiada)' : ''}: ${nombreCompleto || conv.nombre || conv.contacto} · ${cuandoTexto(inicio!.toISOString())}${servLabel ? ' · ' + servLabel : ''}.`;
         await log('cita', true, aviso);
@@ -455,6 +485,15 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
   } else if (ia.accion === 'no_interesado') {
     await db.rpc('bot_no_interesado', { p_conv: convId, p_objecion: ia.objecion || 'otra' });
     await log('no_interesado', true, (conv.nombre || conv.contacto) + ': ' + (ia.motivo || 'dijo que no le interesa'));
+  }
+  if (ia.accion === 'cotizar') {
+    // Ya le dio la información: una persona confirma el precio y sigue la conversación
+    const horas = Number(cfg.bot.pausa_humano_horas || 24);
+    await db.from('conversaciones').update({ bot_hasta: new Date(Date.now() + horas * 3600e3).toISOString() }).eq('id', convId);
+    const quien = nombreCompleto || conv.nombre || conv.contacto;
+    await tarea(conv, 'Confirmar precio a ' + quien + (servLabel ? ' · ' + servLabel : ''), 'El asistente ya le dio la información y los requisitos' + (servLabel ? ' de ' + servLabel : '') + '. Mándale la cotización por WhatsApp y mueve su tarjeta a «Cotización enviada».');
+    aviso = `${quien} pidió ${servLabel || 'información'}: ya tiene la info y los requisitos. Confírmale el precio en Mensajes del CRM.`;
+    await log('cotizar', true, aviso);
   }
   if (ia.accion === 'humano') {
     // Se calla en este chat y te avisa
@@ -517,15 +556,15 @@ async function probar(b: Record<string, any>): Promise<Record<string, unknown>> 
   const lista: Msg[] = ((b.mensajes || []) as { de: string; texto: string }[]).slice(-30).map((m) => ({ direccion: m.de === 'cliente' ? 'entrante' : 'saliente', bot: m.de !== 'cliente', texto: String(m.texto || '').slice(0, 1500) }));
   if (!lista.length || lista[lista.length - 1].direccion !== 'entrante') return ({ error: 'Escribe un mensaje como cliente.' });
   const libres = cfg.bot.agendar === false ? [] : await horariosLibres(7);
-  const ia = await pensar(cfg, { nombre: b.nombre || null, servicio: null }, lista, [], libres);
+  const ia = await pensar(cfg, { nombre: b.nombre || null, servicio: SERVICIOS[String(b.servicio || '')] ? b.servicio : null, bot_cita: !!b.bot_cita }, lista, [], libres);
   const en = esIngles(lista);
   let respuesta = ia.respuesta;
-  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : '¡Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. 🙌';
+  if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : 'Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. Siempre a tu orden 🙏🏻';
   if (ia.accion === 'agendar' || ia.accion === 'reagendar') {
     const inicio = ia.cita_inicio ? deLocal(ia.cita_inicio) : null;
     if (inicio && libres.includes(inicio.toISOString())) {
       const nombre = (ia.nombre || '').split(' ')[0];
-      respuesta = (en ? `✅ Done! ${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio.toISOString(), true)} (Texas time).` : `✅ ¡Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó para el ${cuandoTexto(inicio.toISOString())} (hora de Texas).`) + (respuesta ? '\n\n' + respuesta : '');
+      respuesta = (en ? `✅ Done! ${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio.toISOString(), true)} (Texas time).` : `✅ Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó para el ${cuandoTexto(inicio.toISOString())} (hora de Texas).`) + (respuesta ? '\n\n' + respuesta : '');
     } else respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + '.';
   }
   return ({ respuesta, accion: ia.accion, motivo: ia.motivo, datos: { nombre: ia.nombre, apellidos: ia.apellidos, email: ia.email, servicio: ia.servicio, interes: ia.interes }, cita: ia.cita_inicio });

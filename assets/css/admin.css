@@ -2505,3 +2505,5 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .alert.error { background: #fbe4df; color: #b4472f; }
 .fi-fecha { max-width: 140px; font-variant-numeric: tabular-nums; }
 .fi-fecha.mal { border-color: #c0392b; box-shadow: 0 0 0 2px rgba(192, 57, 43, .15); }
+.wa-fil.wa-fil2 { padding-top: 0; }
+.wa-fil:has(+ .wa-fil2) { border-bottom: 0; padding-bottom: 6px; }
