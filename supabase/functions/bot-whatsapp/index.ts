@@ -1,7 +1,7 @@
 // Bot de WhatsApp de AVA (IA de Groq + WAHA).
 // Contesta SOLO a contactos nuevos y prospectos (nunca a clientes con trámites, ni a chats que está atendiendo una persona):
 //   entiende qué necesitan, resuelve dudas generales, pide el nombre, ofrece horarios libres y agenda la cita,
-//   registra a la persona en Clientes y mueve su etapa (chat y Pipeline I). Si pide una persona, manda documentos,
+//   registra a la persona en Clientes y mueve su etapa (chat y Pipelines). Si pide una persona, manda documentos,
 //   reclama o pregunta algo que no sabe, se calla en ese chat y te avisa (tarea + WhatsApp a tu número).
 // - Desde el webhook de WAHA (cabecera x-cron-secret): { tipo: 'mensaje', conversacion_id, mensaje_id }.
 //   No contesta al instante: programa su turno como lo haría una persona (la primera vez 30 s–1 min, después 20–45 s,
