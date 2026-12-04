@@ -22,7 +22,28 @@ const MODELOS = [Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile', 'opena
 const ZONA = 'America/Chicago';
 const MARCA = '🤖 *Asistente AVA*';
 const SERVICIOS: Record<string, string> = { taxes: 'Taxes', credito: 'Reparación de crédito', llc: 'Formación de LLC', inmigracion: 'Documentos migratorios', notaria: 'Notaría', contabilidad: 'Contabilidad', plan_irs: 'Plan de pago con el IRS', franchise_tax: 'Franchise Tax de Texas', otro: 'Otro' };
-const ACCIONES = ['ninguna', 'agendar', 'reagendar', 'cancelar_cita', 'registrar', 'humano', 'cotizar', 'no_interesado'];
+const ACCIONES = ['ninguna', 'agendar', 'reagendar', 'cancelar_cita', 'registrar', 'humano', 'cotizar', 'no_interesado', 'proveedor'];
+
+/* ---------- Avisos de empresas (no son clientes) ---------- */
+// Facturas o recibos que le mandan a AVA, cobros de proveedores, códigos de verificación, avisos de bancos o apps.
+// El bot no contesta y se apaga en ese chat: nunca debe responder «registramos tu pago» a algo que pagó AVA.
+const AVISO_EMPRESA = [
+  /recibimos tu (pago|abono)/i, /te (comparto|env[ií]o|enviamos) tu factura/i, /\btu (factura|recibo|estado de cuenta)\b/i,
+  /debes un total|saldo pendiente de|balance due|amount due/i, /\b(FAC|REC|INV)-[A-Z0-9]{4,}/,
+  /\byour (invoice|receipt|order|payment|statement|bill)\b/i, /payment (received|confirmation|confirmed)/i,
+  /c[oó]digo de (verificaci[oó]n|seguridad|acceso)|verification code|one-time (code|password)|\bOTP\b/i,
+  /no (responda|respondas|contestes) (a )?este mensaje|do not reply|no-?reply/i
+];
+function esAvisoEmpresa(lista: Msg[]) {
+  const ent = lista.filter((m) => m.direccion === 'entrante').slice(-3);
+  if (!ent.length) return false;
+  const t = String(ent[ent.length - 1].texto || '');
+  const hits = AVISO_EMPRESA.filter((r) => r.test(t)).length;
+  // Una señal fuerte basta si además trae enlace o monto; dos señales, siempre
+  return hits >= 2 || (hits >= 1 && (/https?:\/\//.test(t) || /\$\s?\d/.test(t)));
+}
+// Red de seguridad: el bot no ve los pagos, así que nunca puede decir que registró, recibió o procesó uno
+const DICE_PAGO = /(registr|recib|receiv|proces|confirm|aplic|anot)[\wáéíóú]*\s+(tu|su|el|la|your|the)\s+(pago|abono|factura|dep[oó]sito|comprobante|zelle|payment|invoice)\b|\b(pago|abono|payment)\b[^.!?\n]{0,30}(registrad|recibid|procesad|confirmad|aplicad|received|processed|recorded)|gracias por (el|tu|su) (pago|abono)|thanks? (you )?for (the |your )?payment/i;
 const OBJECIONES = ['yo_te_aviso', 'tercero', 'dinero', 'otras_propuestas', 'no_califica', 'otra'];
 
 function cors(req: Request) {
@@ -151,6 +172,8 @@ REGLAS:
 - Si ya tiene una cita (ver CITAS DEL CONTACTO) y quiere cambiarla, usa "reagendar"; si quiere cancelarla, "cancelar_cita".
 - Usa "cotizar" cuando ya le diste la información y los requisitos de un servicio que NO es crédito, o pregunta el precio de ese servicio: en "respuesta" dile que una persona del equipo le confirma el precio. Una persona sigue la conversación.
 - Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: no entiendes lo que quiere, pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
+- PAGOS: tú NO ves los pagos ni las facturas. NUNCA digas que registraste, recibiste, procesaste, anotaste o confirmaste un pago, abono, factura o comprobante. Si el cliente dice que ya pagó, manda un comprobante o pregunta por su saldo, usa "humano" y dile solo que una persona del equipo lo revisa y le confirma.
+- Usa "proveedor" (con "respuesta" vacía) si el mensaje NO es de una persona buscando nuestros servicios: facturas o recibos que una empresa le manda a AVA, cobros de proveedores, avisos de bancos o apps, códigos de verificación, publicidad o mensajes automáticos. No le contestes nada.
 - Usa "no_interesado" si dice claramente que ya no le interesa; despídete con amabilidad en "respuesta" (nunca la dejes vacía en ese caso).
 - Si dice que lo pensará o que luego avisa («yo te aviso», «lo consulto»), contesta corto y amable dejando la puerta abierta (accion "ninguna", objecion no aplica).
 - Si el último mensaje solo agradece o confirma («gracias», «ok», 👍) y no hace falta decir nada más, deja "respuesta" vacía.
@@ -411,6 +434,7 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
   }
   const { data: ms } = await db.from('mensajes_chat').select('direccion,texto,created_at,adjuntos,bot,automatico').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(30);
   const lista = ((ms || []) as Msg[]).reverse();
+  if (esAvisoEmpresa(lista)) { await marcarProveedor(conv, 'factura, recibo o aviso automático'); return; }
   const [citas, libres] = await Promise.all([citasDe(conv), cfg.bot.agendar === false ? Promise.resolve([] as string[]) : horariosLibres(7)]);
   let ia;
   try { ia = await pensar(cfg, conv, lista, citas, libres); }
@@ -419,9 +443,15 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
     await pausa(20000);
     ia = await pensar(cfg, conv, lista, citas, libres);
   }
+  if (ia.accion === 'proveedor') { await marcarProveedor(conv, ia.motivo || 'no es un cliente'); return; }
   const en = esIngles(lista);
   let respuesta = ia.respuesta;
   if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : 'Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. Siempre a tu orden 🙏🏻';
+  if (respuesta && DICE_PAGO.test(respuesta)) {
+    // Iba a decir que registró un pago: no se envía eso, lo revisa una persona
+    respuesta = en ? 'Thank you! A person from our team will review it and confirm shortly 🙏' : 'Gracias! Una persona de nuestro equipo lo revisa y te confirma en un momento 🙏🏻';
+    ia.accion = 'humano'; ia.motivo = 'Habla de un pago o una factura: verifícalo tú';
+  }
   const nombreCompleto = [ia.nombre, ia.apellidos].filter(Boolean).join(' ') || null;
 
   // Datos que dio: nombre, correo y servicio quedan en el chat y en su tarjeta del pipeline
@@ -511,6 +541,12 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
   if (aviso && cfg.bot.avisarme !== false) await avisarme(aviso);
 }
 
+// No es un cliente (empresa, proveedor, aviso automático): no se contesta y el bot queda apagado en ese chat
+async function marcarProveedor(conv: Record<string, any>, motivo: string) {
+  await db.from('conversaciones').update({ bot: 'apagado' }).eq('id', conv.id);
+  await log('proveedor', true, `${conv.nombre || conv.contacto}: ${motivo}. El asistente no contestó y quedó apagado en ese chat.`);
+}
+
 /* ---------- Aprender de las respuestas del equipo ---------- */
 async function aprender() {
   const listos = new Date(Date.now() - 15 * 60e3).toISOString();   // se espera a que el equipo termine de contestar
@@ -556,9 +592,11 @@ async function probar(b: Record<string, any>): Promise<Record<string, unknown>> 
   const lista: Msg[] = ((b.mensajes || []) as { de: string; texto: string }[]).slice(-30).map((m) => ({ direccion: m.de === 'cliente' ? 'entrante' : 'saliente', bot: m.de !== 'cliente', texto: String(m.texto || '').slice(0, 1500) }));
   if (!lista.length || lista[lista.length - 1].direccion !== 'entrante') return ({ error: 'Escribe un mensaje como cliente.' });
   const libres = cfg.bot.agendar === false ? [] : await horariosLibres(7);
+  if (esAvisoEmpresa(lista)) return ({ respuesta: '', accion: 'proveedor', motivo: 'Factura, recibo o aviso automático: no contesta y se apaga en ese chat.' });
   const ia = await pensar(cfg, { nombre: b.nombre || null, servicio: SERVICIOS[String(b.servicio || '')] ? b.servicio : null, bot_cita: !!b.bot_cita }, lista, [], libres);
   const en = esIngles(lista);
-  let respuesta = ia.respuesta;
+  let respuesta = ia.accion === 'proveedor' ? '' : ia.respuesta;
+  if (respuesta && DICE_PAGO.test(respuesta)) { respuesta = 'Gracias! Una persona de nuestro equipo lo revisa y te confirma en un momento 🙏🏻'; ia.accion = 'humano'; ia.motivo = 'Habla de un pago o una factura'; }
   if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : 'Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. Siempre a tu orden 🙏🏻';
   if (ia.accion === 'agendar' || ia.accion === 'reagendar') {
     const inicio = ia.cita_inicio ? deLocal(ia.cita_inicio) : null;

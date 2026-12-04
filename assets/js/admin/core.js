@@ -262,6 +262,32 @@
     return el('section', { class: 'd-sec' }, [el('h3', { text: titulo }), dl]);
   }
 
+  /* Interruptor del bot de WhatsApp (Dashboard y Ajustes). Lo usa quien tiene permiso de Mensajes. */
+  function botInterruptor() {
+    var A = window.AVA;
+    var chk = el('input', { type: 'checkbox', 'aria-label': 'Bot de WhatsApp encendido' });
+    var est = el('small', { class: 'muted', text: 'Cargando…' });
+    var caja = el('label', { class: 'bot-sw' }, [el('span', { class: 'switch' }, [chk, el('span')]),
+      el('span', {}, [el('b', { text: 'Bot de WhatsApp' }), est])]);
+    var puede = A.puede('mensajes');
+    chk.disabled = true;
+    function pintar(on) { chk.checked = on; caja.classList.toggle('on', on); est.textContent = on ? 'Encendido: contesta a prospectos nuevos' : 'Apagado: no contesta a nadie'; }
+    A.sb.from('ajustes').select('valor').eq('clave', 'bot').maybeSingle().then(function (r) {
+      pintar(!!(r.data && r.data.valor && r.data.valor.activo)); chk.disabled = !puede;
+      if (!puede) caja.title = 'Necesitas permiso de Mensajes para cambiarlo.';
+    });
+    chk.addEventListener('change', async function () {
+      var on = chk.checked;
+      if (!on && !confirm('Apagar el bot de WhatsApp? Nadie recibirá respuestas automáticas hasta que lo vuelvas a encender.')) { chk.checked = true; return; }
+      chk.disabled = true;
+      var r = await A.sb.rpc('bot_encender', { p_activo: on });
+      chk.disabled = false;
+      if (r.error) { pintar(!on); A.toast('No se pudo cambiar el bot.', 'error'); return; }
+      pintar(on); A.toast(on ? 'Bot encendido.' : 'Bot apagado.');
+    });
+    return caja;
+  }
+
   function cabecera(kicker, titulo, cursiva, acciones) {
     return el('div', { class: 'ph' }, [
       el('div', null, [el('div', { class: 'kicker', text: kicker }), el('h1', null, [titulo + ' ', el('span', { class: 'serif', text: cursiva })])]),
@@ -559,7 +585,7 @@
   window.AVA = {
     sb: sb, el: el, icon: icon, fecha: fecha, hace: hace, dinero: dinero, iniciales: iniciales, nombreDe: nombreDe,
     hoyISO: hoyISO, soloDigitos: soloDigitos, msg: msg, toast: toast, modal: modal, drawer: drawer, cerrarDrawer: cerrarDrawer,
-    ventanaClave: ventanaClave, conDeshacer: conDeshacer, deshacible: deshacible, seccion: seccion, cabecera: cabecera, SERVICIOS: SERVICIOS, ORIGENES: ORIGENES, PERMISOS: PERMISOS, ROLES: ROLES, esFinal: esFinal,
+    ventanaClave: ventanaClave, conDeshacer: conDeshacer, deshacible: deshacible, seccion: seccion, cabecera: cabecera, botInterruptor: botInterruptor, SERVICIOS: SERVICIOS, ORIGENES: ORIGENES, PERMISOS: PERMISOS, ROLES: ROLES, esFinal: esFinal,
     serviciosVisibles: function () { return Object.keys(SERVICIOS).filter(function (k) { return !SERVICIOS[k].oculto; }); },
     puede: puede, yo: function () { return me; }, equipo: equipo, limpiarEquipo: function () { equipoCache = null; },
     clientesBasicos: clientesBasicos,

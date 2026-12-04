@@ -292,7 +292,7 @@
   A.vista('ajustes', {
     permiso: 'equipo',
     render: async function (cont) {
-      cont.appendChild(A.cabecera('Configuración', 'Ajustes', 'del negocio', []));
+      cont.appendChild(A.cabecera('Configuración', 'Ajustes', 'del negocio', [A.botInterruptor()]));
       var r = await sb.from('ajustes').select('*').in('clave', ['negocio', 'citas', 'checklists']);
       var cfg = {};
       (r.data || []).forEach(function (x) { cfg[x.clave] = x.valor; });

@@ -107,7 +107,7 @@
       cont.appendChild(el('div', { class: 'ph' }, [el('div', null, [
         el('div', { class: 'kicker', text: new Date().toLocaleDateString('es-US', { weekday: 'long', day: 'numeric', month: 'long' }) }),
         el('h1', null, [saludo() + ', ', el('span', { class: 'serif', text: nombre })])
-      ])]));
+      ]), A.puede('mensajes') ? el('div', { class: 'acts' }, [A.botInterruptor()]) : null]));
       var kpis = el('div', { class: 'stats kpis' });
       var hoyBox = el('div', { class: 'card' }, [el('h3', { class: 't', text: 'Para hoy' }), el('div', { class: 'muted', text: 'Cargando…' })]);
       var der = el('div');
