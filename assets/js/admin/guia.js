@@ -76,17 +76,17 @@
       ]
     },
     pipelines: {
-      nombre: 'Pipelines', desc: 'Seguir a cada prospecto de cualquier servicio hasta que contrata, y las rondas de crédito.', ruta: 'pipelines/venta', perm: 'clientes|casos|mensajes',
-      en: /^#\/pipelines(\/(venta|credito))?\/?$/,
+      nombre: 'Pipelines', desc: 'Seguir a cada prospecto hasta que contrata (crédito y los demás servicios) y las rondas de crédito.', ruta: 'pipelines/servicios', perm: 'clientes|casos|mensajes',
+      en: /^#\/pipelines(\/(venta|servicios|credito))?\/?$/,
       pasos: [
-        { t: 'Pipelines: de prospecto a cliente', x: 'Aquí sigues a cada persona, de cualquier servicio, desde que escribe hasta que contrata (Pipeline I). En reparación de crédito sigues además cada ronda de disputas hasta que se gradúa (Pipeline II). Los demás servicios siguen su avance en Casos.' },
-        { sel: '.tabs', t: 'Las pestañas', x: '«Pipeline I · Ventas» y «Pipeline II · Crédito» son los tableros. En «Reporte» ves tus números, en «Aliados» quién te refiere clientes y en «Mensajes y reglas» decides qué mensaje automático sale en cada etapa.' },
-        { sel: '.pl-tools', t: 'Buscar y agregar', x: 'Busca a alguien por nombre o teléfono y filtra por servicio. Con «Nuevo lead» agregas a una persona nueva; con «Agregar cliente del CRM» pones a alguien que ya es cliente en la etapa (y ronda) que le toca. Los que escriben por WhatsApp o llenan la página web entran solos.' },
-        { sel: '.pl-sub', t: 'Automático o manual', x: 'Las etapas marcadas «Automático» mandan sus mensajes solas; las «Manual» las llevas tú. Si la persona contesta, su secuencia se detiene para que no le lleguen mensajes de más.' },
+        { t: 'Pipelines: de prospecto a cliente', x: 'Hay 3 tableros. I · Ventas Crédito: reparación de crédito, del lead hasta que paga y firma (con llamada). II · Ventas Servicios: taxes, LLC, inmigración, notaría y los demás, hasta que paga y se abre su caso. III · Crédito: cada ronda de disputas hasta que se gradúa.' },
+        { sel: '.tabs', t: 'Las pestañas', x: 'Todo lead nuevo entra a «Ventas Servicios · Lead nuevo». Cuando sabemos el servicio, crédito pasa solo a Ventas Crédito y lo demás sigue en Servicios. En «Reporte» ves tus números y los perdidos por motivo; en «Mensajes y reglas» decides qué mensaje sale en cada etapa.' },
+        { sel: '.pl-tools', t: 'Buscar y agregar', x: 'Busca por nombre o teléfono y filtra por servicio. «Nuevo lead» agrega a una persona nueva. «Agregar cliente del CRM» coloca a clientes que ya tienes en la etapa, ronda y día en que van; quedan en pausa (⏸) hasta que actives sus mensajes, y nunca reciben mensajes atrasados.' },
+        { sel: '.pl-sub', t: 'Automático o manual', x: 'Las etapas «Automático» mandan sus mensajes solas; las «Manual» las llevas tú. Si la persona contesta, su secuencia se detiene.' },
         { sel: '.pl-barra', t: 'Tablero o lista', x: 'Cambia entre tablero y lista, y encoge las etapas vacías para ver más a la vez.' },
         { sel: '.pl-nav', t: 'Mapa de etapas', x: 'Toca una etapa para saltar a ella, o suelta ahí una tarjeta para moverla sin desplazarte.' },
-        { sel: '.pl-card', t: 'La tarjeta', x: 'Cada tarjeta es una persona: qué servicio le interesa y cuándo sale su próximo mensaje. Tócala para ver el detalle o moverla de etapa. Cuando agenda una cita, pasa sola a la etapa de llamada.' },
-        { sel: '.tabs .tab', texto: 'Mensajes y reglas', t: 'Mensajes y reglas', x: 'Aquí cambias el texto de cada mensaje automático y cuánto tiempo espera antes de enviarse. En el Pipeline I cada mensaje puede tener una versión distinta por servicio.' }
+        { sel: '.pl-card', t: 'La tarjeta', x: 'Cada tarjeta muestra el servicio, el responsable y cuándo sale su próximo mensaje. Se pone en rojo si lleva muchos días quieta en la misma etapa. Para pasarla a Perdido hay que elegir el motivo, y para salir de «Lead nuevo» hace falta el nombre.' },
+        { sel: '.tabs .tab', texto: 'Mensajes y reglas', t: 'Mensajes y reglas', x: 'Aquí cambias cada mensaje automático y cuándo sale. Deja una línea en blanco para que llegue en 2 mensajes. En Ventas Servicios cada mensaje puede tener una versión por servicio.' }
       ]
     },
     agenda: {

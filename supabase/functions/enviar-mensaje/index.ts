@@ -69,6 +69,13 @@ async function wahaPost(path: string, body: Record<string, unknown>): Promise<En
 }
 const wahaTexto = (to: string, texto: string) => wahaPost('/api/sendText', { chatId: chatId(to), text: texto });
 const espera = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Parte el texto en la primera línea en blanco: [primer globo, resto]
+function enDosPartes(t: string): [string, string | null] {
+  const x = String(t || '').trim(), i = x.search(/\n[ \t]*\n/);
+  if (i <= 0) return [x, null];
+  const a = x.slice(0, i).trim(), b = x.slice(i).trim();
+  return b ? [a, b] : [a, null];
+}
 // Token de la página: el guardado o, si no, se pide a Meta con el token del usuario del sistema
 let pagTok = '';
 async function tokenPagina(graph: string) {
@@ -225,8 +232,9 @@ async function avisoInvalido(db: SupabaseClient, m: Record<string, any>): Promis
 async function pipelineInvalido(db: SupabaseClient, m: Record<string, any>): Promise<string | null> {
   const k = String(m.clave_unica || '').split(':');
   if (k[0] !== 'op' || !UUID.test(k[1] || '')) return null;
-  const { data: o } = await db.from('oportunidades').select('etapa,ciclo,estado').eq('id', k[1]).maybeSingle();
+  const { data: o } = await db.from('oportunidades').select('etapa,ciclo,estado,pausada').eq('id', k[1]).maybeSingle();
   if (!o) return 'La tarjeta ya no existe';
+  if (o.pausada) return 'La tarjeta está en pausa';
   if (k[2] && o.etapa !== k[2]) return 'La tarjeta cambió de etapa';
   if (k[3] && /^\d+$/.test(k[3]) && String(o.ciclo) !== k[3]) return 'La tarjeta cambió de ronda';
   if (o.estado === 'perdida') return 'La tarjeta está excluida';
@@ -290,14 +298,24 @@ async function enviarCola(db: SupabaseClient, colaId: string, autor: string | nu
   }
   const abierta = conv?.ultimo_entrante_at && Date.now() - new Date(conv.ultimo_entrante_at).getTime() < VENTANA;
   const primerNombre = (m.nombre || '').split(' ')[0];
-  const r = wahaOn() ? await wahaTexto(tel, m.texto) : abierta ? await waTexto(tel, m.texto) : await waPlantilla(tel, primerNombre, m.texto);
+  // Los mensajes automáticos con una línea en blanco salen en 2 globos seguidos (se lee más natural que un bloque)
+  const partes = enDosPartes(m.texto);
+  const directo = wahaOn() || abierta;
+  const mandar = (t: string) => wahaOn() ? wahaTexto(tel, t) : waTexto(tel, t);
+  const r = directo ? await mandar(partes[0]) : await waPlantilla(tel, primerNombre, m.texto);
+  let segunda: string | null = null;
+  if (r.ok && directo && partes[1]) {
+    await espera(1800);
+    const r2 = await mandar(partes[1]);
+    if (!r2.ok) segunda = 'La segunda parte no salió: ' + (r2.error || '');
+  }
   if (!r.ok) {
     const intentos = m.intentos + 1;
     await db.from('cola_mensajes').update({ intentos, error: (r.error || '').slice(0, 300), estado: intentos >= 3 ? 'error' : 'pendiente' }).eq('id', m.id);
     await db.from('integraciones_eventos').insert({ fuente: 'cola', tipo: m.tipo, ok: false, detalle: (r.error || '').slice(0, 500) });
     return r;
   }
-  await db.from('cola_mensajes').update({ estado: 'enviado', enviado_at: new Date().toISOString(), error: null }).eq('id', m.id);
+  await db.from('cola_mensajes').update({ estado: 'enviado', enviado_at: new Date().toISOString(), error: segunda ? segunda.slice(0, 300) : null }).eq('id', m.id);
   let convId = conv?.id;
   if (!convId) {
     const up = await db.from('conversaciones').upsert({ canal: 'whatsapp', contacto: telWa(tel), nombre: m.nombre, cliente_id: m.cliente_id }, { onConflict: 'canal,contacto' }).select('id').single();

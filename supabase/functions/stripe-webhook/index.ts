@@ -89,7 +89,7 @@ async function mensualidadFallida(db: SupabaseClient, inv: Record<string, any>) 
   const nombre = [pl.clientes?.nombre, pl.clientes?.apellidos].filter(Boolean).join(' ');
   await db.from('planes').update({ estado_cobro: 'fallido' }).eq('id', pl.id);
   await log(db, 'pago_fallido', false, 'No se pudo cobrar la mensualidad de ' + nombre + ' (' + dinero(Number(inv.amount_due || 0)) + '). Stripe lo reintenta solo.');
-  // Pipeline II: la tarjeta de Disputas pasa a «Suspendido» (vuelve sola a su etapa cuando se registra un pago)
+  // III · Crédito: la tarjeta de Disputas pasa a «Suspendido» (vuelve sola a su etapa cuando se registra un pago)
   await db.rpc('pipeline_suspender', { p_cliente: pl.cliente_id });
   // Una tarea por cobro fallido (Stripe reintenta varias veces la misma factura)
   const titulo = ('Tarjeta rechazada: ' + nombre + ' · ' + dinero(Number(inv.amount_due || 0))).slice(0, 200);

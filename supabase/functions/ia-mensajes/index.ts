@@ -4,7 +4,7 @@
 // - Desde el webhook de Meta (cabecera x-cron-secret) cuando llega un mensaje.
 // - Desde el panel (permiso «mensajes»): { conversacion_id } para analizar de nuevo u otra sugerencia.
 // - Clientes que ya tienen trámites (el bot no conversa con ellos): si piden un servicio nuevo o pasan un referido,
-//   crea la oportunidad en el Pipeline I, una tarea, te avisa por WhatsApp y le contesta al cliente con un acuse corto.
+//   crea la oportunidad en Ventas Crédito o Ventas Servicios, una tarea, te avisa por WhatsApp y le contesta al cliente con un acuse corto.
 import { createClient, SupabaseClient } from 'npm:@supabase/supabase-js@2.49.8';
 
 const ORIGENES = ['https://avamultiservices.com', 'https://www.avamultiservices.com', 'http://192.0.2.2:8080'];
@@ -42,7 +42,8 @@ Analiza la conversación y responde SOLO con un objeto JSON con estas claves:
 - "memoria": lo que conviene recordar de esta persona para la próxima vez, en viñetas cortas («- …»), máximo 6. Parte de LO QUE YA RECORDÁBAMOS y actualízalo con lo nuevo (lo viejo que siga siendo cierto se queda; lo que cambió se corrige). Incluye: qué servicio busca o ya hizo, su situación, dudas o preocupaciones, preferencias (idioma, horario, cómo contactarlo) y lo que se le prometió. NUNCA pongas números de SSN, ITIN, tarjetas, cuentas, contraseñas ni montos de deudas personales.
 
 Reglas para "sugerencia":
-- En el idioma del cliente, corta (máximo 4 frases), cálida y profesional, estilo WhatsApp, como mucho 1 emoji.
+- En el idioma del cliente, corta (máximo 4 frases), cálida y profesional, estilo WhatsApp.
+- Estilo AVA en español: sin signos de apertura (nunca ¡ ni ¿, solo el signo final), saludo «Hola {su nombre}!» si sabes el nombre, y cierre como «Siempre a tu orden 🙏🏻» o «Estoy pendiente 🙏🏻».
 - Responde a lo último que preguntó el cliente y propone un siguiente paso concreto (agendar cita, enviar documentos o llamar).
 - NO inventes precios, plazos ni requisitos. Si pregunta el precio, explica que depende de su caso y ofrece revisarlo o agendar una cita.
 - Los documentos (reporte de crédito, identificación, W-2, etc.) se envían por WhatsApp como foto o PDF; nunca le pidas que los traiga en persona.
@@ -177,15 +178,15 @@ async function detectar(db: SupabaseClient, r: { ia: Record<string, any>; c: Rec
   // 1) Cliente que pide un servicio que todavía no tiene
   const pide = SERVICIOS.includes(j.pide_servicio) ? String(j.pide_servicio) : null;
   if (c.cliente_id && pide && !tiene.includes(pide) && !vistos.includes('srv:' + pide) && await reclamar('srv:' + pide)) {
-    const { data: op } = await db.from('oportunidades').insert({ pipeline: 'venta', etapa: 'conversando', nombre: (cliNombre || c.nombre || '').slice(0, 160) || null, telefono: /^\d{7,15}$/.test(c.contacto) ? c.contacto : null,
+    const { data: op } = await db.from('oportunidades').insert({ pipeline: pide === 'credito' ? 'venta' : 'servicios', etapa: 'conversando', nombre: (cliNombre || c.nombre || '').slice(0, 160) || null, telefono: /^\d{7,15}$/.test(c.contacto) ? c.contacto : null,
       cliente_id: c.cliente_id, conversacion_id: c.id, servicio: pide, origen: 'whatsapp', asignado_a: asignado,
       notas: ('Cliente existente que pidió ' + NOMBRES[pide] + ' por WhatsApp (detectado por la IA).' + (ia.resumen ? '\n' + ia.resumen : '')).slice(0, 4000) }).select('id').single();
-    await db.from('tareas').insert({ titulo: ('Cliente ' + quien + ' pide ' + NOMBRES[pide]).slice(0, 200), detalle: ('Lo pidió por WhatsApp. ' + (ia.resumen || '') + ' Ya quedó en el Pipeline I («En conversación»).').slice(0, 2000),
+    await db.from('tareas').insert({ titulo: ('Cliente ' + quien + ' pide ' + NOMBRES[pide]).slice(0, 200), detalle: ('Lo pidió por WhatsApp. ' + (ia.resumen || '') + ' Ya quedó en Pipelines («En conversación»).').slice(0, 2000),
       fecha: hoy, asignada_a: asignado, cliente_id: c.cliente_id, enlace: 'bandeja/chats' });
     hechos.push({ tipo: 'servicio', det: { tipo: 'servicio', servicio: pide, oportunidad_id: op?.id || null },
-      aviso: `🆕 ${quien} (ya es cliente) pide ${NOMBRES[pide]} por WhatsApp.${ia.resumen ? ' ' + ia.resumen : ''} Quedó en el Pipeline I y en tus tareas.`,
+      aviso: `🆕 ${quien} (ya es cliente) pide ${NOMBRES[pide]} por WhatsApp.${ia.resumen ? ' ' + ia.resumen : ''} Quedó en Pipelines y en tus tareas.`,
       acuse: en ? `Thank you${primer ? ', ' + primer : ''}! 🙌 I've passed your ${NOMBRES_EN[pide]} request to Ana; we'll write to you very soon.`
-        : `¡Gracias${primer ? ', ' + primer : ''}! 🙌 Ya le pasé a Ana tu solicitud de ${NOMBRES[pide].toLowerCase()}; te escribimos muy pronto.` });
+        : `Gracias${primer ? ', ' + primer : ''}! 🙌 Ya le pasé a Ana tu solicitud de ${NOMBRES[pide].toLowerCase()}; te escribimos muy pronto 🙏🏻` });
   }
 
   // 2) Referido: otra persona que necesita un servicio
@@ -209,18 +210,18 @@ async function detectar(db: SupabaseClient, r: { ia: Record<string, any>; c: Rec
     const etiqueta = refNombre || refTel;
     let opId: string | null = null;
     if (!ya) {
-      const { data: op } = await db.from('oportunidades').insert({ pipeline: 'venta', etapa: 'lead', nombre: (refNombre || 'Referido de ' + quien).slice(0, 160), telefono: refTel || null,
+      const { data: op } = await db.from('oportunidades').insert({ pipeline: refServ === 'credito' ? 'venta' : 'servicios', etapa: 'lead', nombre: (refNombre || 'Referido de ' + quien).slice(0, 160), telefono: refTel || null,
         servicio: refServ, origen: 'referido', asignado_a: asignado,
         notas: ('Referido por ' + quien + ' por WhatsApp (detectado por la IA).' + (refTel ? '' : ' No dejó el número: pídeselo a ' + quien + '.') + (ia.resumen ? '\n' + ia.resumen : '')).slice(0, 4000) }).select('id').single();
       opId = op?.id || null;
     }
     await db.from('tareas').insert({ titulo: ('Contactar a ' + etiqueta + ' (referido de ' + quien + ')').slice(0, 200),
-      detalle: ((ya ? 'Ese número ya estaba en el CRM. ' : 'Quedó como Lead nuevo en el Pipeline I. ') + (refServ ? 'Le interesa: ' + NOMBRES[refServ] + '. ' : '') + (refTel ? '' : 'No dejó el número: pídeselo a ' + quien + '. ') + 'Si se vuelve cliente, anota en su ficha «¿Quién lo refirió?».').slice(0, 2000),
+      detalle: ((ya ? 'Ese número ya estaba en el CRM. ' : 'Quedó como Lead nuevo en Pipelines. ') + (refServ ? 'Le interesa: ' + NOMBRES[refServ] + '. ' : '') + (refTel ? '' : 'No dejó el número: pídeselo a ' + quien + '. ') + 'Si se vuelve cliente, anota en su ficha «¿Quién lo refirió?».').slice(0, 2000),
       fecha: hoy, asignada_a: asignado, cliente_id: c.cliente_id || null, enlace: 'bandeja/chats' });
     hechos.push({ tipo: 'referido', det: { tipo: 'referido', nombre: refNombre, telefono: refTel || null, servicio: refServ, oportunidad_id: opId },
-      aviso: `🤝 ${quien} refirió a ${etiqueta}${refTel && refNombre ? ' (' + refTel + ')' : ''}${refServ ? ' para ' + NOMBRES[refServ] : ''}.${ya ? ' Ese número ya estaba en el CRM.' : ' Quedó como Lead nuevo en el Pipeline I.'}${refTel ? '' : ' No dejó el número.'}`,
+      aviso: `🤝 ${quien} refirió a ${etiqueta}${refTel && refNombre ? ' (' + refTel + ')' : ''}${refServ ? ' para ' + NOMBRES[refServ] : ''}.${ya ? ' Ese número ya estaba en el CRM.' : ' Quedó como Lead nuevo en Pipelines.'}${refTel ? '' : ' No dejó el número.'}`,
       acuse: en ? `Thank you so much for recommending us${refNombre ? ' to ' + refNombre : ''}! 🙌 I've passed it on to Ana so we can reach out.`
-        : `¡Muchas gracias por recomendarnos${refNombre ? ' con ' + refNombre : ''}! 🙌 Ya se lo pasé a Ana para que le contactemos.` });
+        : `Muchas gracias por recomendarnos${refNombre ? ' con ' + refNombre : ''}! 🙌 Ya se lo pasé a Ana para que le contactemos 🙏🏻` });
   }
   if (!hechos.length) return;
   const at = new Date().toISOString();

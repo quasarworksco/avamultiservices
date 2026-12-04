@@ -221,7 +221,7 @@
     var srv = d.servicio && A.SERVICIOS[d.servicio] ? A.SERVICIOS[d.servicio].corto : '';
     var txt = d.tipo === 'servicio' ? '🆕 Pide: ' + (srv || 'servicio') : d.tipo === 'referido' ? '🤝 Referido' + (d.nombre ? ': ' + d.nombre : '') : '';
     if (!txt) return null;
-    return el('span', { class: 'seg-chip', title: d.tipo === 'servicio' ? 'Ya es cliente y pidió un servicio nuevo: quedó en el Pipeline I y en tus tareas' : 'Recomendó a alguien: quedó como Lead en el Pipeline I y en tus tareas', text: txt });
+    return el('span', { class: 'seg-chip', title: d.tipo === 'servicio' ? 'Ya es cliente y pidió un servicio nuevo: quedó en Pipelines y en tus tareas' : 'Recomendó a alguien: quedó como Lead en Pipelines y en tus tareas', text: txt });
   }
   function chipEtapa(etapa) { return el('span', { class: 'et et-' + etapa, text: ETAPAS[etapa] || etapa }); }
   function nombreConv(c) {
