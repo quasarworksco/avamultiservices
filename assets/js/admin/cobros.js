@@ -88,6 +88,7 @@
     if (!clientes.length) { A.toast('Primero crea un cliente.', 'error'); return; }
     var campos = [
       { k: 'cliente_id', label: 'Cliente', type: 'select', full: true, required: true, value: base.cliente_id || clientes[0].id, options: clientes.map(function (c) { return [c.id, A.nombreDe(c)]; }) },
+      { k: 'factura', label: 'Es el pago de la factura…', type: 'select', full: true, options: [['', 'Ninguna: es un pago aparte']] },
       { k: 'caso_id', label: 'Caso / servicio', type: 'select', full: true, options: [] },
       { k: 'monto', label: 'Monto (USD)', type: 'number', required: true, min: '0.01', step: '0.01', value: base.monto != null ? base.monto.toFixed ? base.monto.toFixed(2) : base.monto : null },
       { k: 'fecha', label: 'Fecha', type: 'date', value: A.hoyISO() },
@@ -100,12 +101,30 @@
       titulo: 'Registrar pago', ok: 'Registrar', campos: campos, extra: cuotas.nodo,
       guardar: async function (d, aviso) {
         if (!(d.monto > 0)) { A.msg(aviso, 'Escribe un monto mayor que cero.'); return false; }
-        var plan = cuotas.activo() ? cuotas.plan(d.fecha || A.hoyISO(), d.monto) : [];
+        // Si el pago es de una factura pendiente, lleva su número y la cierra
+        var fac = facturasPend.filter(function (f) { return f.id === d.factura; })[0] || null;
+        delete d.factura;
+        if (fac) {
+          d.numero = fac.numero;
+          if (!d.caso_id && fac.caso_id) d.caso_id = fac.caso_id;
+          if (!d.nota) d.nota = fac.concepto + (fac.cuota ? ' · cuota ' + fac.cuota : '');
+          if (fac.cuota) { d.cuota = fac.cuota; d.grupo = fac.grupo; }
+        }
+        if (fac && cuotas.activo()) { A.msg(aviso, 'Este pago es de la factura #' + fac.numero + ': quita «Paga en cuotas» (las cuotas de esa factura ya están programadas).'); return false; }
+        var plan = fac ? [] : (cuotas.activo() ? cuotas.plan(d.fecha || A.hoyISO(), d.monto) : []);
         if (plan.length && plan[0].fecha <= A.hoyISO()) { A.msg(aviso, 'La próxima cuota quedaría para hoy o antes. Revisa la fecha del pago o cada cuánto paga.'); return false; }
         // Este pago es la cuota 1 del plan: comparte grupo con las que se programan
         if (plan.length) { d.cuota = '1 de ' + (plan.length + 1); d.grupo = crypto.randomUUID(); }
         var r = await sb.from('pagos').insert(d).select('id,numero,token,monto,cliente_id').single();
         if (r.error) { A.msg(aviso, 'No se pudo registrar el pago.'); return false; }
+        if (fac) {
+          var completo = Number(d.monto) >= Number(fac.monto) - 0.009;
+          if (completo) {
+            var uf = await sb.from('facturas').update({ estado: 'pagada', pago_id: r.data.id, pagada_at: new Date().toISOString() }).eq('id', fac.id);
+            if (uf.error) A.toast('El pago se registró, pero no se pudo cerrar la factura #' + fac.numero + '. Ciérrala en Facturas.', 'error');
+            else if (fac.enlace_id && A.cancelarEnlace) await A.cancelarEnlace(fac.enlace_id);
+          } else A.toast('Abono registrado: la factura #' + fac.numero + ' sigue pendiente por ' + A.dinero(Number(fac.monto) - Number(d.monto)) + '.');
+        }
         if (plan.length) {
           var caso = m.inputs.caso_id.value ? m.inputs.caso_id.options[m.inputs.caso_id.selectedIndex].text.replace(/ \(.*\)$/, '') : '';
           var concepto = (d.nota || caso || 'Pago').replace(/\s*·?\s*cuota\s+\d+\s+de\s+\d+\s*$/i, '');
@@ -126,8 +145,36 @@
       (r.data || []).forEach(function (k) { m.inputs.caso_id.appendChild(el('option', { value: k.id, text: (k.titulo || A.SERVICIOS[k.servicio].label) + (k.estado !== 'activo' ? ' (' + k.estado + ')' : '') })); });
       if (sel) m.inputs.caso_id.value = sel;
     }
+    // Facturas pendientes del cliente: si una coincide con el monto, se elige sola
+    var facturasPend = [], facTocada = false;
+    async function facturasDe(cid) {
+      var r = await sb.from('facturas').select('id,numero,monto,concepto,vence,caso_id,cuota,grupo,enlace_id').eq('cliente_id', cid).eq('estado', 'pendiente').order('vence');
+      facturasPend = r.data || [];
+      var sel = m.inputs.factura;
+      sel.innerHTML = '';
+      sel.appendChild(el('option', { value: '', text: facturasPend.length ? 'Ninguna: es un pago aparte' : 'No tiene facturas pendientes' }));
+      facturasPend.forEach(function (f) { sel.appendChild(el('option', { value: f.id, text: '#' + f.numero + ' · ' + f.concepto + (f.cuota ? ' (cuota ' + f.cuota + ')' : '') + ' · ' + A.dinero(f.monto) + (f.vence ? ' · vence ' + A.fecha(f.vence) : '') })); });
+      sel.disabled = !facturasPend.length;
+      facTocada = false; elegirFactura();
+    }
+    function elegirFactura() {
+      if (facTocada) return;
+      var monto = Number(m.inputs.monto.value);
+      var igual = facturasPend.filter(function (f) { return monto > 0 && Math.abs(Number(f.monto) - monto) < 0.01; });
+      m.inputs.factura.value = igual.length ? igual[0].id : '';
+      alElegirFactura();
+    }
+    function alElegirFactura() {
+      var f = facturasPend.filter(function (x) { return x.id === m.inputs.factura.value; })[0];
+      if (!f) return;
+      if (!m.inputs.monto.value) m.inputs.monto.value = Number(f.monto).toFixed(2);
+      if (f.caso_id && !m.inputs.caso_id.value) m.inputs.caso_id.value = f.caso_id;
+    }
+    m.inputs.factura.addEventListener('change', function () { facTocada = true; alElegirFactura(); });
+    m.inputs.monto.addEventListener('input', elegirFactura);
     casosDe(m.inputs.cliente_id.value, base.caso_id);
-    m.inputs.cliente_id.addEventListener('change', function () { casosDe(this.value); });
+    facturasDe(m.inputs.cliente_id.value);
+    m.inputs.cliente_id.addEventListener('change', function () { casosDe(this.value); facturasDe(this.value); });
     cuotas.alCambiar = function () { cuotas.pintar(m.inputs.fecha.value || A.hoyISO(), m.inputs.monto.value); };
     m.inputs.monto.addEventListener('input', cuotas.alCambiar);
     m.inputs.fecha.addEventListener('input', cuotas.alCambiar);

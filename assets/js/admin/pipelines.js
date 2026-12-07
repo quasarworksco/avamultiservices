@@ -64,6 +64,39 @@
   function aliadosCache() { return A.recordar('aliados', function () { return sb.from('aliados').select('*').order('nombre').then(function (r) { return r.data || []; }); }); }
   function cfgPipelines() { return sb.from('ajustes').select('valor').eq('clave', 'pipelines').maybeSingle().then(function (r) { return (r.data && r.data.valor) || {}; }); }
   // «12 h», «Día 2», «Al entrar»
+  /* Antes de mover una tarjeta: si la etapa nueva le manda mensajes, se pregunta en el momento.
+     Responde con los cambios (con pausar: true si se mueve sin mensajes) o null si se cancela. */
+  function horarioAbierto() {
+    var p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(new Date()).forEach(function (x) { p[x.type] = x.value; });
+    var h = Number(p.hour) % 24; return p.weekday !== 'Sun' && h >= 9 && h < 19;
+  }
+  function preguntarEnvio(o, cambios, cfg) {
+    return new Promise(function (listo) {
+      var pipe = cambios.pipeline || o.pipeline, et = cambios.etapa || o.etapa, ciclo = Number(cambios.ciclo || o.ciclo || 1);
+      if (et === o.etapa && pipe === o.pipeline && ciclo === Number(o.ciclo || 1)) return listo(cambios);
+      var e = cfg && cfg.activo && cfg[pipe] && cfg[pipe][et];
+      var pasos = e && e.auto ? (e.pasos || []).filter(function (x) { return x && (x.texto || x.texto_n || x.textos); }).sort(function (a, b) { return a.h - b.h; }) : [];
+      if (!pasos.length || FIN_MAL[pipe] === et) return listo(cambios);
+      var nom = (cambios.nombre || o.nombre || '').trim(), srv = cambios.servicio || o.servicio || 'credito';
+      var p0 = pasos[0];
+      var t = (et === 'espera' && ciclo > 1 && p0.texto_n) || (p0.textos && p0.textos[srv]) || p0.texto || '';
+      t = t.replace(/\{nombre\}/g, nom.split(' ')[0] || '{nombre}').replace(/\{ronda\}/g, String(ciclo)).replace(/\{servicio\}/g, SRV_TXT[srv] || 'trámite');
+      var ahora = Number(p0.h) === 0;
+      var extra = el('div', { class: 'pl-preg' }, [
+        el('p', { text: 'Al pasar a «' + nombreEtapa(pipe, et) + '» ' + (pasos.length === 1 ? 'le sale este mensaje' : 'le salen ' + pasos.length + ' mensajes automáticos. El primero') + (ahora ? ' ahora:' : ' en ' + cuando(p0.h).toLowerCase() + ':') }),
+        el('div', { class: 'pl-agr-burbuja' }, [el('p', { text: t })]),
+        ahora && !horarioAbierto() ? el('p', { class: 'muted', text: '🌙 Ahora es fuera de horario: saldría a las 9 a. m. del siguiente día hábil (lunes a sábado).' }) : null,
+        el('p', { class: 'muted', text: 'Si lo mueves sin mensajes, la tarjeta queda en ⏸ pausa y no le sale nada hasta que pulses «Activar mensajes».' }),
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Mover sin mensajes', onclick: function () { fin(Object.assign({}, cambios, { pausar: true })); quitar(); } })
+      ]);
+      var hecho = false;
+      function fin(v) { if (hecho) return; hecho = true; obs.disconnect(); listo(v); }
+      function quitar() { var m = extra.closest('.modal'); if (m) m.remove(); }
+      A.modal({ titulo: (nom || 'Tarjeta') + ' → ' + nombreEtapa(pipe, et), ok: 'Mover y enviar', campos: [], extra: extra, guardar: function () { fin(cambios); } });
+      var obs = new MutationObserver(function () { if (!document.body.contains(extra)) fin(null); });
+      obs.observe(document.body, { childList: true, subtree: true });
+    });
+  }
   function cuando(h) { h = Number(h) || 0; return h === 0 ? 'Al entrar' : h % 24 === 0 && h >= 48 ? 'Día ' + h / 24 : h + ' h'; }
   function enTexto(ms) { var h = Math.round(ms / 36e5); return h < 1 ? 'menos de 1 h' : h < 48 ? h + ' h' : Math.round(h / 24) + ' días'; }
 
@@ -273,14 +306,17 @@
     }
     async function mover(o, etapa) {
       if (FIN_MAL[pipe] === etapa) { perder(o, o.objecion, cargar); return; }
-      if (o.etapa === 'lead' && etapa !== 'lead' && !(o.nombre || '').trim()) { A.toast('Primero escribe el nombre del cliente (abre la tarjeta).', 'error'); return; }
-      var antes = { etapa: o.etapa, estado: o.estado };
+      if (o.etapa === 'lead' && etapa !== 'lead' && !(o.nombre || '').trim()) { A.toast('Primero escribe el nombre del cliente (abre la tarjeta).', 'error'); pintar(); return; }
+      var camb = await preguntarEnvio(o, { etapa: etapa }, cfg);
+      if (!camb) { pintar(); return; }
+      var antes = { etapa: o.etapa, estado: o.estado, pausada: !!o.pausada };
       o.etapa = etapa; o.etapa_at = new Date().toISOString(); o.seguimientos = []; pintar();
-      var u = await sb.from('oportunidades').update({ etapa: etapa }).eq('id', o.id).select('*').single();
+      var u = await sb.from('oportunidades').update(camb).eq('id', o.id).select('*').single();
       if (u.error) { o.etapa = antes.etapa; pintar(); A.toast(errorTarjeta(u.error), 'error'); return; }
       Object.assign(o, u.data); pintar();
       A.deshacible((o.nombre || 'Tarjeta') + ' → ' + nombreEtapa(pipe, etapa), async function () {
-        var r = await sb.from('oportunidades').update({ etapa: antes.etapa, estado: antes.estado }).eq('id', o.id); if (r.error) throw r.error;
+        // Vuelve como estaba (en pausa si lo estaba). Los mensajes que ya le salieron de esa etapa no se repiten.
+        var r = await sb.from('oportunidades').update({ etapa: antes.etapa, estado: antes.estado, pausar: antes.pausada }).eq('id', o.id); if (r.error) throw r.error;
         cargar();
       });
     }
@@ -369,7 +405,9 @@
       acciones.length ? el('div', { class: 'pl-acciones' }, acciones.map(function (a) {
         return el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: a[0], onclick: async function () {
           if (o.etapa === 'lead' && a[1].etapa !== 'lead' && !(f.nombre.value || '').trim()) { A.toast('Primero escribe el nombre del cliente.', 'error'); f.nombre.focus(); return; }
-          var u = await sb.from('oportunidades').update(a[1]).eq('id', o.id);
+          var camb = await preguntarEnvio(o, a[1], cfg);
+          if (!camb) return;
+          var u = await sb.from('oportunidades').update(camb).eq('id', o.id);
           if (u.error) { A.toast(errorTarjeta(u.error), 'error'); return; }
           A.cerrarDrawer(); A.toast((o.nombre || 'Tarjeta') + ' → ' + nombreEtapa(o.pipeline, a[1].etapa) + '.', 'ok'); alCambiar();
         } });
@@ -431,6 +469,8 @@
       if (f.ciclo) d.ciclo = Number(f.ciclo.value) || o.ciclo || 1;
       d.valor = f.valor.value === '' ? null : Number(f.valor.value);
       if (d.valor != null && !(d.valor >= 0)) { A.toast('Revisa el valor de la propuesta.', 'error'); return; }
+      d = await preguntarEnvio(o, d, cfg);
+      if (!d) return;
       var u = await sb.from('oportunidades').update(d).eq('id', o.id);
       if (u.error) { A.toast(/Falta el nombre/.test(u.error.message || '') ? 'Escribe el nombre del cliente.' : 'No se pudo guardar.', 'error'); return; }
       if (o.cliente_id && (d.origen || d.aliado_id)) {
