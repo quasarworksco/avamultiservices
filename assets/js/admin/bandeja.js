@@ -270,7 +270,9 @@
       ? el('button', { type: 'button', class: 'wa-ib', title: 'Abrir en la pantalla completa del panel', 'aria-label': 'Pantalla completa', onclick: pantallaCompleta }, [A.icon('i-layout', 'icon-sm')])
       : el('button', { type: 'button', class: 'wa-ib solo-pc', title: 'Abrir los chats en una ventana aparte', 'aria-label': 'Abrir en ventana aparte', onclick: abrirVentana }, [A.icon('i-external', 'icon-sm')]);
     var tituloChats = el('b', { text: 'Chats' });
-    lista.appendChild(el('div', { class: 'wa-lh' }, [tituloChats, el('div', { class: 'wa-lh-a' }, [sinc, botonSonido(true), ventanaBtn,
+    // Chats sin nombre o con emojis: abre «Ordenar nombres»
+    var ordenBtn = el('button', { type: 'button', class: 'wa-ib wa-orden', hidden: true, title: 'Ordenar nombres: chats sin nombre o con emojis', 'aria-label': 'Ordenar nombres', onclick: function () { A.ordenarNombres(function () { firma = ''; cargar(false); }); } }, [A.icon('i-users', 'icon-sm'), el('span', { class: 'wa-orden-n' })]);
+    lista.appendChild(el('div', { class: 'wa-lh' }, [tituloChats, el('div', { class: 'wa-lh-a' }, [ordenBtn, sinc, botonSonido(true), ventanaBtn,
       el('button', { type: 'button', class: 'wa-ib', title: 'Nueva conversación', 'aria-label': 'Nueva conversación', onclick: nuevaConv }, [A.icon('i-plus', 'icon-sm')])])]));
     var estadoSinc = el('div', { class: 'wa-sinc', hidden: true });
     lista.appendChild(estadoSinc);
@@ -369,6 +371,8 @@
       var f = (r.data || []).map(function (c) { return [c.id, c.ultimo_at, c.no_leidos, c.nombre, c.etapa, c.servicio, c.asignado_a, c.ultimo_saliente_at, c.cliente_id, c.ia_at, c.foto].join(','); }).join('|');
       if (!primera && f === firma) return;
       firma = f; convs = r.data || [];
+      var malos = A.nombreMalo ? convs.filter(function (c) { return A.nombreMalo(c.nombre); }).length : 0;
+      ordenBtn.hidden = !malos; ordenBtn.lastChild.textContent = malos > 99 ? '99+' : String(malos);
       pintarFiltros(); pintarLista();
       var abierta = convs.filter(function (c) { return c.id === st.conv; })[0];
       if (abierta && primera) abrir(abierta, panel, wrap);
