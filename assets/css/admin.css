@@ -1493,6 +1493,15 @@ a.stat { display: block; color: inherit; animation: rise 0.5s var(--ease) both; 
 .cb-facturas .cb-en.programada .avatar { background: #eef2ff; color: #4054b2; }
 .cb-facturas .cb-en.programada strong { color: #4054b2; }
 .fac-pro { padding: 3px 10px; border-radius: 999px; background: #eef2ff; color: #4054b2; font-weight: 700; }
+.fac-pau { padding: 3px 10px; border-radius: 999px; background: #fdf3d8; color: #8a5a00; font-weight: 700; }
+.cb-pausa { margin-top: 4px; }
+.cb-pausa > summary { cursor: pointer; list-style: none; display: block; }
+.cb-pausa > summary::-webkit-details-marker { display: none; }
+.cb-pausa > summary::before { content: '▸ '; }
+.cb-pausa[open] > summary::before { content: '▾ '; }
+.cb-facturas .cb-en.pausada { opacity: 0.72; }
+.cb-facturas .cb-en.pausada .avatar { background: #fdf3d8; color: #8a5a00; }
+.cb-facturas .cb-en.pausada strong { color: #8a5a00; }
 
 /* Plan de pagos en cuotas (factura, recibo y CRM) */
 .pp { margin-top: 16px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
@@ -2514,3 +2523,7 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .bot-sw small { font-size: 12px; }
 .bot-sw.on { border-color: var(--accent); }
 .bot-sw:has(input:disabled) { cursor: default; opacity: .85; }
+/* Pregunta antes de enviar al mover una tarjeta */
+.pl-preg { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
+.pl-preg p { margin: 0; }
+.pl-preg .btn { align-self: flex-start; }

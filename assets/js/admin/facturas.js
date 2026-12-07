@@ -205,7 +205,7 @@
     if (res[0].error || !res[0].data) { hoja.innerHTML = ''; hoja.appendChild(el('div', { class: 'alert warn', text: 'No se pudo cargar esta factura.' })); return; }
     var f = res[0].data, neg = res[1], c = f.clientes || {};
     var servicio = f.casos ? (f.casos.titulo || A.SERVICIOS[f.casos.servicio].label) : '';
-    var est = f.estado === 'pagada' ? ['fac-ok', '✓ Pagada'] : f.estado === 'cancelada' ? ['fac-can', 'Cancelada'] : f.estado === 'programada' ? ['fac-pro', 'Programada · se envía el ' + A.fecha(f.enviar_el)] : vencida(f) ? ['fac-ven', 'Vencida · por pagar'] : ['fac-pen', 'Por pagar'];
+    var est = f.estado === 'pagada' ? ['fac-ok', '✓ Pagada'] : f.estado === 'cancelada' ? ['fac-can', 'Cancelada'] : f.pausada ? ['fac-pau', '⏸ En pausa · no se envía ni se recuerda'] : f.estado === 'programada' ? ['fac-pro', 'Programada · se envía el ' + A.fecha(f.enviar_el)] : vencida(f) ? ['fac-ven', 'Vencida · por pagar'] : ['fac-pen', 'Por pagar'];
     hoja.innerHTML = '';
     hoja.appendChild(el('div', { class: 'fac-top' }, [
       el('div', null, [el('img', { src: '../assets/img/logo.svg', alt: 'AVA Multiservices', width: 85, height: 40 }), el('div', { class: 'fac-de', text: 'AVA Multiservices · Dallas, Texas' + (neg.telefono ? ' · ' + neg.telefono : '') })]),
@@ -218,6 +218,7 @@
       el('div', { class: 'fac-fila' }, [el('span', null, [el('b', { text: f.concepto + (f.cuota ? ' · cuota ' + f.cuota : '') }), servicio && servicio !== f.concepto ? el('small', { text: servicio }) : null, f.detalle ? el('small', { class: 'fac-det', text: f.detalle }) : null]), el('b', { text: A.dinero(f.monto) })]),
       el('div', { class: 'fac-fila fac-total' }, [el('span', { text: f.estado === 'pagada' ? 'Total pagado' : 'Total a pagar' }), el('b', { text: A.dinero(f.monto) })])
     ]));
+    if (f.pausada && f.pausa_motivo && (f.estado === 'pendiente' || f.estado === 'programada')) hoja.appendChild(el('div', { class: 'alert warn', text: f.pausa_motivo }));
     hoja.appendChild(el('div', { class: 'fac-info' }, [el('span', { class: est[0], text: est[1] }),
       f.estado === 'pagada' && f.pagos ? el('span', { text: 'Pagada el ' + A.fecha(f.pagos.fecha) + ' · ' + (A.METODOS[f.pagos.metodo] || f.pagos.metodo) }) : null]));
     // Pagos en cuotas: el mismo plan que ve el cliente en su factura
@@ -237,6 +238,11 @@
     var url = A.urlFactura(f);
     var asunto = 'Factura #' + f.numero + ' · AVA Multiservices';
     var cuerpo = 'Hola ' + (c.nombre || '') + ',\n\nTe envío la factura #' + f.numero + ' por ' + A.dinero(f.monto) + ' (' + f.concepto + ')' + (f.vence ? ', con vencimiento el ' + A.fecha(f.vence) : '') + '.\nAquí puedes verla y ver cómo pagar:\n' + url + '\n\nAVA Multiservices';
+    if (f.estado === 'pendiente' || f.estado === 'programada') {
+      acciones.appendChild(f.pausada
+        ? el('button', { class: 'btn btn-dark btn-sm', type: 'button', title: 'Vuelve a enviarse y a recordarse sola', onclick: function () { A.pausarCobro(f, false, function () { cerrar(); if (alCambiar) alCambiar(); }); } }, [el('span', { text: '▶ Reanudar cobro' })])
+        : el('button', { class: 'btn btn-ghost btn-sm', type: 'button', title: 'No se le envía ni se le recuerda hasta que lo reanudes', onclick: function () { A.pausarCobro(f, true, function () { cerrar(); if (alCambiar) alCambiar(); }); } }, [el('span', { text: '⏸ Pausar cobro' })]));
+    }
     if (f.estado === 'pendiente') {
       acciones.appendChild(el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { A.enviarFactura(f, c); } }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: vencida(f) ? 'Recordar por WhatsApp' : 'Enviar por WhatsApp' })]));
       if (c.email) acciones.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () {
@@ -249,10 +255,12 @@
         if (!confirm('¿Cancelar la factura #' + f.numero + '? El enlace dejará de funcionar para el cliente.')) return;
         var u = await sb.from('facturas').update({ estado: 'cancelada' }).eq('id', f.id);
         if (u.error) { A.toast('No se pudo cancelar.', 'error'); return; }
+        var otras = await cancelarResto(f);
         cerrar(); if (alCambiar) alCambiar();
         // El enlace de pago con tarjeta se desactiva solo si nadie deshace (eso no tiene vuelta atrás)
         A.deshacible('Cobro #' + f.numero + ' cancelado', async function () {
           var r = await sb.from('facturas').update({ estado: 'pendiente' }).eq('id', f.id); if (r.error) throw r.error;
+          if (otras.length) await sb.from('facturas').update({ estado: 'programada' }).in('id', otras);
           if (alCambiar) alCambiar();
         }, { segundos: 8, alTerminar: function () { if (f.enlace_id && f.enlaces_pago && f.enlaces_pago.estado === 'pendiente') A.cancelarEnlace(f.enlace_id); } });
       } }));
@@ -276,9 +284,11 @@
         if (!confirm('¿Cancelar esta cuota? No se enviará.')) return;
         var u = await sb.from('facturas').update({ estado: 'cancelada' }).eq('id', f.id);
         if (u.error) { A.toast('No se pudo cancelar.', 'error'); return; }
+        var otras = await cancelarResto(f);
         cerrar(); if (alCambiar) alCambiar();
         A.deshacible('Cuota cancelada', async function () {
           var r = await sb.from('facturas').update({ estado: 'programada' }).eq('id', f.id); if (r.error) throw r.error;
+          if (otras.length) await sb.from('facturas').update({ estado: 'programada' }).in('id', otras);
           if (alCambiar) alCambiar();
         });
       } }));
@@ -313,14 +323,46 @@
     });
   }
 
+  /* Al cancelar una cuota: ofrece cancelar también las que siguen del mismo plan (si no, quedan huérfanas y se envían). */
+  async function cancelarResto(f) {
+    if (!f.grupo) return [];
+    var r = await sb.from('facturas').select('id,numero').eq('grupo', f.grupo).eq('estado', 'programada').neq('id', f.id);
+    var ids = (r.data || []).map(function (x) { return x.id; });
+    if (!ids.length || !confirm('Este plan tiene ' + ids.length + ' cuota' + (ids.length === 1 ? '' : 's') + ' más programada' + (ids.length === 1 ? '' : 's') + ' (#' + (r.data || []).map(function (x) { return x.numero; }).join(', #') + '). ¿Cancelarlas también?\n\nSi no, se le seguirán enviando en sus fechas.')) return [];
+    var u = await sb.from('facturas').update({ estado: 'cancelada' }).in('id', ids);
+    return u.error ? [] : ids;
+  }
+  /* Pausar o reanudar un cobro: si es parte de un plan, también las cuotas que siguen */
+  A.pausarCobro = async function (f, pausar, alTerminar) {
+    var ids = [f.id];
+    if (f.grupo) {
+      var r = await sb.from('facturas').select('id').eq('grupo', f.grupo).in('estado', ['pendiente', 'programada']).eq('pausada', !pausar);
+      ids = (r.data || []).map(function (x) { return x.id; });
+      if (ids.indexOf(f.id) === -1) ids.push(f.id);
+    }
+    var cambios = pausar ? { pausada: true, pausa_motivo: 'Pausada a mano' } : { pausada: false };
+    if (pausar) {
+      var motivo = prompt('¿Por qué lo pausas? (opcional)\nEj.: dijo que paga después, no contesta…', '');
+      if (motivo === null) return;
+      if (motivo.trim()) cambios.pausa_motivo = motivo.trim().slice(0, 300);
+    }
+    var u = await sb.from('facturas').update(cambios).in('id', ids);
+    if (u.error) { A.toast('No se pudo ' + (pausar ? 'pausar.' : 'reanudar.'), 'error'); return; }
+    var n = ids.length;
+    A.toast(pausar ? (n === 1 ? 'Cobro en pausa: no se envía ni se recuerda.' : n + ' cuotas en pausa: no se envían ni se recuerdan.')
+      : (n === 1 ? 'Cobro reanudado.' : n + ' cuotas reanudadas.') + (pausar ? '' : ' Las cuotas cuya fecha ya pasó se envían en la próxima revisión.'));
+    if (alTerminar) alTerminar();
+  };
+
   /* ---------- Lista de cobros enviados que esperan pago (en Cobros) ---------- */
   A.pintarCobrosPendientes = async function (caja, alCambiar) {
     var r = await sb.from('facturas').select('*, clientes(id,nombre,apellidos,telefono)').in('estado', ['pendiente', 'programada']).order('created_at', { ascending: false }).limit(200);
     caja.innerHTML = '';
     var todas = r.data || [];
     if (r.error || !todas.length) return 0;
-    var lista = todas.filter(function (f) { return f.estado === 'pendiente'; });
-    var prog = todas.filter(function (f) { return f.estado === 'programada'; }).sort(function (a, b) { return a.enviar_el < b.enviar_el ? -1 : 1; });
+    var pausadas = todas.filter(function (f) { return f.pausada; });
+    var lista = todas.filter(function (f) { return f.estado === 'pendiente' && !f.pausada; });
+    var prog = todas.filter(function (f) { return f.estado === 'programada' && !f.pausada; }).sort(function (a, b) { return a.enviar_el < b.enviar_el ? -1 : 1; });
     var total = lista.reduce(function (a, f) { return a + Number(f.monto); }, 0);
     var nVenc = lista.filter(vencida).length;
     var card = el('div', { class: 'card cb-enlaces cb-facturas' }, [el('div', { class: 'cb-en-h' }, [
@@ -352,6 +394,27 @@
           el('div', { class: 'cb-en-a' }, [el('button', { class: 'mini-btn', type: 'button', text: 'Ver', onclick: function () { A.verCobro(f, alCambiar); } })])
         ]));
       });
+    }
+    // En pausa: no se envían ni se recuerdan (clientes que no han pagado nada o que pidieron esperar)
+    if (pausadas.length) {
+      var porPlan = {};
+      pausadas.forEach(function (f) { var k = f.grupo || f.id; (porPlan[k] = porPlan[k] || []).push(f); });
+      var planes = Object.keys(porPlan).map(function (k) { return porPlan[k].sort(function (a, b) { return a.numero - b.numero; }); });
+      var det = el('details', { class: 'cb-pausa' }, [el('summary', { class: 'cb-sub', text: '⏸ En pausa · ' + planes.length + ' cobro' + (planes.length === 1 ? '' : 's') + ' · ' + A.dinero(pausadas.reduce(function (a, f) { return a + Number(f.monto); }, 0)) + ' · no se envían ni se recuerdan' })]);
+      planes.forEach(function (fs) {
+        var f = fs[0], c = f.clientes || {};
+        det.appendChild(el('div', { class: 'cb-en pausada' }, [
+          el('span', { class: 'avatar', text: A.iniciales(A.nombreDe(c)) }),
+          el('button', { class: 'cb-en-t link-fila', type: 'button', title: 'Ver la factura', onclick: function () { A.verCobro(f, alCambiar); } }, [
+            el('b', { text: A.nombreDe(c) + ' · #' + fs.map(function (x) { return x.numero; }).join(', #') }),
+            el('div', { class: 'muted', text: f.concepto + (fs.length > 1 ? ' · ' + fs.length + ' cuotas' : '') + (f.pausa_motivo ? ' · ' + f.pausa_motivo : '') })]),
+          el('strong', { text: A.dinero(fs.reduce(function (a, x) { return a + Number(x.monto); }, 0)) }),
+          el('div', { class: 'cb-en-a' }, [el('button', { class: 'mini-btn', type: 'button', text: 'Reanudar', onclick: function () {
+            if (confirm('¿Reanudar el cobro de ' + A.nombreDe(c) + '? Se le volverá a enviar y recordar en sus fechas.')) A.pausarCobro(f, false, alCambiar);
+          } })])
+        ]));
+      });
+      card.appendChild(det);
     }
     caja.appendChild(card);
     return total;
