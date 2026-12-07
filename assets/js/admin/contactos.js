@@ -39,6 +39,9 @@
       cont.appendChild(A.pestanasClientes('contactos'));
       cont.appendChild(el('div', { class: 'alert ok', style: 'margin-top:14px' }, [A.icon('i-sparkles', 'icon-sm'),
         'Personas de tu agenda que aún no son clientes. Cuando una llama, el CRM muestra su nombre. Si contrata, tócala y elige «Pasar a cliente».']));
+      ui.orden = el('div');
+      cont.appendChild(ui.orden);
+      avisoNombres();
       ui.stats = el('div', { class: 'stats' });
       ui.q = el('input', { class: 'input sm', type: 'search', placeholder: 'Buscar por nombre o teléfono', oninput: function () { clearTimeout(ui.t); ui.t = setTimeout(function () { st.q = ui.q.value.trim(); st.desde = 0; cargar(); }, 250); } });
       ui.tags = el('div', { class: 'chips ctc-tags' });
@@ -49,6 +52,19 @@
     }
   });
   var ui = {};
+
+  // Chats y clientes sin nombre, con emojis o con un número por nombre
+  async function avisoNombres() {
+    if (!A.nombreMalo) return;
+    var r = await Promise.all([sb.from('conversaciones').select('nombre').limit(1000), sb.from('clientes').select('nombre,apellidos').limit(5000)]);
+    var n = (r[0].data || []).filter(function (c) { return A.nombreMalo(c.nombre); }).length +
+      (r[1].data || []).filter(function (c) { return A.nombreMalo([c.nombre, c.apellidos].filter(Boolean).join(' ')); }).length;
+    ui.orden.innerHTML = '';
+    if (!n) return;
+    ui.orden.appendChild(el('div', { class: 'alert warn on-aviso' }, [A.icon('i-alert', 'icon-sm'),
+      el('span', { text: n + (n === 1 ? ' chat o cliente no tiene' : ' chats y clientes no tienen') + ' un nombre claro (sin nombre, solo emojis o un número).' }),
+      el('button', { class: 'btn btn-dark btn-sm', type: 'button', text: 'Ordenar nombres', onclick: function () { A.ordenarNombres(avisoNombres); } })]));
+  }
 
   async function resumen() {
     var r = await Promise.all([

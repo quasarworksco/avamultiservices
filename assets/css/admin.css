@@ -2527,3 +2527,27 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .pl-preg { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
 .pl-preg p { margin: 0; }
 .pl-preg .btn { align-self: flex-start; }
+
+/* ---------- Ordenar nombres ---------- */
+.on-aviso { margin-top: 14px; align-items: center; flex-wrap: wrap; }
+.on-aviso > span { flex: 1; min-width: 200px; }
+.on-box { display: flex; flex-direction: column; gap: 12px; min-width: min(640px, 100%); }
+.on-intro { margin: 0; font-size: 13px; }
+.on-todas { align-self: flex-start; }
+.on-list { display: flex; flex-direction: column; gap: 8px; max-height: 58vh; overflow-y: auto; padding-right: 2px; }
+.on-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.on-who { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.on-who > div { min-width: 0; }
+.on-n { display: flex; gap: 6px; align-items: center; font-size: 13.5px; }
+.on-n b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.on-tipo { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 1px 6px; border-radius: 999px; background: var(--stone-50, #f6f5f2); flex: none; }
+.on-s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.on-edit { display: flex; gap: 6px; align-items: center; }
+.on-row > * { min-width: 0; }
+.on-edit .input { flex: 1; min-width: 0; width: auto; }
+.on-edit .on-ok { color: #3f7a4a; }
+.on-edit .danger { color: #b4472f; }
+.on-de { grid-column: 1 / -1; font-size: 11.5px; color: #8a5420; }
+.wa-orden { position: relative; }
+.wa-orden-n { position: absolute; top: 3px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: #c9822b; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+@media (max-width: 640px) { .on-row { grid-template-columns: 1fr; } }

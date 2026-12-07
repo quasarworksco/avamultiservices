@@ -73,6 +73,22 @@ const ultimos10 = (s: string) => digitos(s).slice(-10);
 async function log(db: SupabaseClient, tipo: string, ok: boolean, detalle?: string) {
   await db.from('integraciones_eventos').insert({ fuente: 'whatsapp', tipo, ok, detalle: detalle ? detalle.slice(0, 1000) : null });
 }
+// Quita emojis y adornos del nombre de perfil de WhatsApp («Juancho😎» → «Juancho»; «✨» → nada)
+function sinEmojis(s: string | null): string {
+  let t = String(s || '').replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\u20e3]/gu, '');
+  t = t.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/\s+/g, ' ').trim();
+  if (t && (t === t.toUpperCase() || t === t.toLowerCase())) t = t.toLowerCase().replace(/(^|\s)\p{L}/gu, (m) => m.toUpperCase());
+  // Frases de perfil que no son un nombre («Dios es amor», «Bendecida»…)
+  if (/(^|\s)(dios|jes[uú]s|cristo|amor|bendecid[ao]|bendiciones|familia)(\s|$)/i.test(t)) return '';
+  return t;
+}
+async function nombreAgenda(db: SupabaseClient, tel: string): Promise<string | null> {
+  const d = ultimos10(tel);
+  if (d.length !== 10) return null;
+  const { data } = await db.from('contactos').select('nombre').eq('tel_digitos', d).limit(1).maybeSingle();
+  const n = data?.nombre ? String(data.nombre).trim() : '';
+  return n && !/^prospecto\b/i.test(n) ? n : null;
+}
 async function clientePorTelefono(db: SupabaseClient, tel: string) {
   const d = ultimos10(tel);
   if (d.length < 7) return null;
@@ -145,7 +161,12 @@ async function guardar(db: SupabaseClient, p: Record<string, any>, op: Opciones 
     const c = await clientePorTelefono(db, contacto);
     if (c) { clienteId = c.id; nombreCliente = [c.nombre, c.apellidos].filter(Boolean).join(' '); }
   }
-  const nombre = (fromMe ? null : (p._data?.pushName || p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null)) || op.nombreChat || null;
+  const perfil = (fromMe ? null : (p._data?.pushName || p._data?.notifyName || p._data?.Info?.PushName || p.notifyName || null)) || op.nombreChat || null;
+  // Chat nuevo sin cliente: primero el nombre de la agenda de contactos; si no, el del perfil sin emojis
+  let nombre: string | null = null;
+  if (!prev?.nombre && !nombreCliente) {
+    nombre = await nombreAgenda(db, contacto) || sinEmojis(perfil) || null;
+  }
   // Un mensaje viejo del historial no reemplaza al último de la conversación
   const masNuevo = !prev?.ultimo_at || fecha.getTime() >= new Date(prev.ultimo_at).getTime();
   const fila: Record<string, unknown> = {
