@@ -16,10 +16,77 @@
         el('button', { class: 'btn btn-dark btn-sm', onclick: invitar }, [A.icon('i-user-plus'), el('span', { text: 'Invitar usuario' })])
       ]));
       cont.appendChild(ui.members);
+      ui.reparto = el('div', { class: 'card rp-card', style: 'margin-top:20px' });
+      cont.appendChild(ui.reparto);
       cont.appendChild(el('div', { class: 'card', style: 'margin-top:20px' }, [el('h3', { class: 't', text: 'Actividad reciente' }), ui.act]));
+      reparto();
       cargar();
     }
   });
+
+  /* ---------- Reparto automático de tareas ----------
+     Cada tipo de tarea automática (bot, pipelines, cobros, seguimientos…) va a la persona elegida.
+     Las tareas que alguien crea a mano se quedan con quien eligió. */
+  async function reparto() {
+    var box = ui.reparto;
+    box.innerHTML = '';
+    var res = await Promise.all([A.equipo(), sb.from('ajustes').select('valor').eq('clave', 'tareas_reparto').maybeSingle(),
+      sb.from('tareas').select('tipo,asignada_a').eq('hecha', false).or('manual.is.null,manual.eq.false').limit(5000)]);
+    var equipo = res[0], cfg = (res[1].data && res[1].data.valor) || { activo: false, reglas: {} };
+    cfg.reglas = cfg.reglas || {};
+    var pend = res[2].data || [];
+    var nombres = {}; equipo.forEach(function (m) { nombres[m.user_id] = m.nombre; });
+    async function guardar(msg) {
+      var r = await sb.from('ajustes').upsert({ clave: 'tareas_reparto', valor: cfg }, { onConflict: 'clave' });
+      if (r.error) { A.toast('No se pudo guardar el reparto.', 'error'); return false; }
+      A.olvidar('tareas_reparto');
+      if (msg) A.toast(msg, 'ok');
+      pintarAplicar();
+      return true;
+    }
+    var act = interruptor(!!cfg.activo, false, async function (inp) {
+      cfg.activo = inp.checked;
+      await guardar(inp.checked ? 'Reparto automático encendido.' : 'Reparto automático apagado: cada tarea queda con quien la genera.');
+      filas.classList.toggle('off', !cfg.activo);
+    });
+    box.appendChild(el('div', { class: 'rp-head' }, [
+      el('div', null, [el('h3', { class: 't', text: 'Reparto automático de tareas' }),
+        el('p', { class: 'muted', text: 'Las tareas que crea el sistema (seguimientos, chats por responder, cobros, formularios…) se asignan solas según su tipo. Las que alguien crea a mano se quedan con quien eligió (al escribir una tarea nueva, el CRM te sugiere a quién le toca).' })]),
+      el('label', { class: 'rp-sw' }, [act, el('span', { text: 'Activo' })])
+    ]));
+    var filas = el('div', { class: 'rp-filas' + (cfg.activo ? '' : ' off') });
+    A.TIPOS_TAREA.forEach(function (t) {
+      var n = pend.filter(function (x) { return x.tipo === t[0]; }).length;
+      var sel = el('select', { class: 'input sm', 'aria-label': 'Quién recibe: ' + t[1] }, [el('option', { value: '', text: 'Sin regla (quien la genera)' })]
+        .concat(equipo.map(function (m) { return el('option', { value: m.user_id, text: m.nombre }); })));
+      sel.value = cfg.reglas[t[0]] || '';
+      sel.addEventListener('change', async function () {
+        if (sel.value) cfg.reglas[t[0]] = sel.value; else delete cfg.reglas[t[0]];
+        await guardar(t[1] + ' → ' + (sel.value ? nombres[sel.value] : 'sin regla') + '.');
+      });
+      filas.appendChild(el('div', { class: 'rp-fila' }, [
+        el('div', null, [el('b', { text: t[1] }), el('div', { class: 'muted', text: t[2] + (n ? ' · ' + n + ' pendiente' + (n === 1 ? '' : 's') : '') })]),
+        sel
+      ]));
+    });
+    box.appendChild(filas);
+    var aplicar = el('div', { class: 'rp-aplicar' });
+    box.appendChild(aplicar);
+    function pintarAplicar() {
+      aplicar.innerHTML = '';
+      if (!cfg.activo) return;
+      var mover = pend.filter(function (x) { var q = cfg.reglas[x.tipo]; return q && x.asignada_a !== q; }).length;
+      if (!mover) return;
+      aplicar.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Aplicar también a ' + mover + ' tarea' + (mover === 1 ? '' : 's') + ' pendiente' + (mover === 1 ? '' : 's'), onclick: async function () {
+        var r = await sb.rpc('tareas_repartir_pendientes');
+        if (r.error) { A.toast('No se pudo aplicar.', 'error'); return; }
+        A.toast(r.data + ' tarea' + (r.data === 1 ? '' : 's') + ' reasignada' + (r.data === 1 ? '' : 's') + '.', 'ok');
+        if (A.contarTareas) A.contarTareas();
+        reparto();
+      } }));
+    }
+    pintarAplicar();
+  }
 
   async function cargar() {
     ui.members.innerHTML = '';
