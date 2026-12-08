@@ -2559,3 +2559,16 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .d-pipe:empty { display: none; }
 .pl-encaso { font-size: 12.5px; margin: -4px 0 10px; }
 .pl-encaso:empty { display: none; }
+
+/* Equipo · reparto automático de tareas */
+.rp-head { display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; }
+.rp-head p { margin: 4px 0 0; font-size: 13px; max-width: 640px; }
+.rp-sw { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; flex: none; }
+.rp-filas { display: flex; flex-direction: column; margin-top: 12px; }
+.rp-filas.off { opacity: .5; }
+.rp-fila { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.rp-fila b { font-size: 14px; }
+.rp-fila .muted { font-size: 12px; margin-top: 2px; }
+.rp-aplicar:empty { display: none; }
+.rp-aplicar { margin-top: 12px; }
+@media (max-width: 640px) { .rp-fila { grid-template-columns: 1fr; gap: 6px; } .rp-head { flex-direction: column; } }

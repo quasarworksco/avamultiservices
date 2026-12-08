@@ -63,11 +63,12 @@
       campos.push({ k: 'cliente_id', label: 'Cliente (opcional)', type: 'select', full: true, value: t.cliente_id || base.cliente_id || '', options: [['', 'Ninguno']].concat((r.data || []).map(function (c) { return [c.id, A.nombreDe(c)]; })) });
     }
     campos.push({ k: 'detalle', label: 'Detalle', type: 'textarea', full: true, value: t.detalle, max: 2000 });
-    A.modal({
+    var m = A.modal({
       titulo: nueva ? 'Nueva tarea' : 'Editar tarea', ok: nueva ? 'Crear tarea' : 'Guardar', campos: campos,
       guardar: async function (d, aviso) {
         if (!A.puede('tareas')) { delete d.asignada_a; delete d.cliente_id; }
-        var q = nueva ? sb.from('tareas').insert(Object.assign({ caso_id: base.caso_id || null }, d)) : sb.from('tareas').update(d).eq('id', t.id);
+        // Creada a mano: se queda con quien se eligió (el reparto automático no la cambia)
+        var q = nueva ? sb.from('tareas').insert(Object.assign({ caso_id: base.caso_id || null, manual: true }, d)) : sb.from('tareas').update(d).eq('id', t.id);
         var res = await q;
         if (res.error) { A.msg(aviso, 'No se pudo guardar la tarea.'); return false; }
         A.toast(nueva ? 'Tarea creada.' : 'Tarea guardada.');
@@ -87,6 +88,41 @@
       },
       borrarTexto: 'Eliminar tarea'
     });
+    // Tarea nueva: según lo que dice, se sugiere a quien le toca ese tipo (Equipo → Reparto de tareas)
+    if (nueva && !base.asignada_a && m && m.inputs.asignada_a) {
+      var tocado = false;
+      m.inputs.asignada_a.addEventListener('change', function () { tocado = true; });
+      A.repartoTareas().then(function (cfg) {
+        if (!cfg || !cfg.activo) return;
+        m.inputs.titulo.addEventListener('input', function () {
+          if (tocado) return;
+          var quien = (cfg.reglas || {})[A.tipoTarea(m.inputs.titulo.value, '')];
+          if (quien && equipo.some(function (x) { return x.user_id === quien; })) m.inputs.asignada_a.value = quien;
+        });
+      });
+    }
+  };
+
+  // Igual que tarea_tipo() de la base
+  A.TIPOS_TAREA = [
+    ['llamadas', 'Llamadas, citas y seguimientos', 'Llamar, agendar o reagendar citas, seguimientos de prospectos, responder chats, NPS y referidos'],
+    ['cobros', 'Cobros y pagos', 'Cobrar facturas y cuotas, cobros en pausa, tarjetas rechazadas'],
+    ['documentos', 'Formularios, documentos y contratos', 'Formularios incompletos, documentos por subir, firmas, monitor de crédito'],
+    ['credito', 'Crédito (reportes y disputas)', 'Revisar reporte 3B, disputas, estrategia, graduados'],
+    ['tramites', 'Trámites', 'Taxes, LLC, Franchise Tax, contabilidad, inmigración, notaría, licencias'],
+    ['otro', 'Otras', 'Todo lo que no encaja en los tipos de arriba']
+  ];
+  A.tipoTarea = function (titulo, detalle) {
+    var t = (titulo || '') + ' ' + String(detalle || '').slice(0, 300);
+    if (/(llam|agend|cita|reagend|seguimiento|contactar|responder a|nps|no contest|prospecto|referid|escrib[ei]rle)/i.test(t)) return 'llamadas';
+    if (/(cobr|factura|pago|cuota|abono|mensualidad|tarjeta rechaz|stripe)/i.test(t)) return 'cobros';
+    if (/(formulario|documento|contrato|firma|subir|portal|smartcredit|identityiq|monitor)/i.test(t)) return 'documentos';
+    if (/(reporte|disputa|estrategia|ronda|bur[oó]|graduad|cr[eé]dito|credit)/i.test(t)) return 'credito';
+    if (/(tax|irs|llc|franchise|contabilidad|inmigra|notar|apostill|licencia|ein\b|osha|certificado)/i.test(t)) return 'tramites';
+    return 'otro';
+  };
+  A.repartoTareas = function () {
+    return A.recordar('tareas_reparto', function () { return sb.from('ajustes').select('valor').eq('clave', 'tareas_reparto').maybeSingle().then(function (r) { return (r.data && r.data.valor) || null; }); }, 60000);
   };
 
   /* ---------- Pendientes del equipo: por persona, por semana o en lista ---------- */
