@@ -421,6 +421,17 @@
       o.telefono ? el('a', { class: 'mini-btn', href: A.wa(o.telefono, ''), target: '_blank', rel: 'noopener', text: 'WhatsApp' }) : null
     ]);
     cuerpo.push(links);
+    if (o.caso_id) {
+      var enCaso = el('div', { class: 'pl-encaso muted' });
+      cuerpo.push(enCaso);
+      sb.from('casos').select('etapa,estado,servicio').eq('id', o.caso_id).maybeSingle().then(function (r) {
+        if (!r.data) return;
+        var s = A.SERVICIOS[r.data.servicio] || { corto: r.data.servicio, etapas: [] };
+        var i = s.etapas.indexOf(r.data.etapa);
+        enCaso.textContent = '📁 En Casos: ' + s.corto + ' › ' + r.data.etapa + (i >= 0 ? ' (' + (i + 1) + ' de ' + s.etapas.length + ')' : '') + (r.data.estado !== 'activo' ? ' · ' + r.data.estado : '') +
+          (r.data.servicio === 'credito' ? ' · se mueven juntos' : '');
+      });
+    }
     cuerpo.push(el('div', { class: 'fi-grid pl-det' }, [
       campo('etapa', 'Etapa', etapa),
       campo('nombre', 'Nombre', inp('nombre')), campo('telefono', 'Teléfono', inp('telefono', 'tel')), campo('email', 'Email', inp('email', 'email')),
@@ -648,6 +659,71 @@
     previa();
   }
   A.colocarEnFase = colocarEnFase;
+
+  /* ---------- Casos ↔ Pipelines: avanzan juntos ----------
+     Reparación de crédito: «Ronda N» = III · Crédito, Disputa de la ronda N; «Finalizado» = Graduado;
+     «Análisis» / «Contrato» = su etapa en I · Ventas Crédito. La base mueve el otro lado sola (mismo mapa que caso_etapa_de_op).
+     Antes de mover un caso se pregunta en el momento si le sale mensaje al cliente.
+     Responde { sin_aviso: true|false } para guardar con el caso, o null si se cancela. */
+  function casoDeTarjeta(o) {
+    if (o.pipeline === 'credito') return o.etapa === 'graduado' ? 'Finalizado' : 'Ronda ' + Math.min(Math.max(Number(o.ciclo) || 1, 1), 5);
+    if (o.pipeline === 'venta') return ['analisis', 'propuesta'].indexOf(o.etapa) !== -1 ? 'Análisis' : ['pago', 'contrato', 'cerrado'].indexOf(o.etapa) !== -1 ? 'Contrato' : null;
+    return null;
+  }
+  A.etapaPipelineTexto = function (o) {
+    var P = PIPES[o.pipeline]; if (!P) return '';
+    return P.n + ' › ' + nombreEtapa(o.pipeline, o.etapa) + (o.pipeline === 'credito' ? ' (ronda ' + (o.ciclo || 1) + ')' : '') + (o.pausada && o.estado === 'abierta' ? ' · ⏸ en pausa' : '');
+  };
+  A.tarjetaDeCaso = async function (k) {
+    if (!k || k.servicio !== 'credito') return null;
+    var r = await sb.from('oportunidades').select('*').in('pipeline', ['credito', 'venta']).or('caso_id.eq.' + k.id + ',cliente_id.eq.' + k.cliente_id).order('created_at', { ascending: false }).limit(10);
+    var ops = (r.data || []).filter(function (o) { return (o.servicio || 'credito') === 'credito'; });
+    function mejor(pipe) { return ops.filter(function (o) { return o.pipeline === pipe && o.estado === 'abierta'; })[0] || ops.filter(function (o) { return o.pipeline === pipe; })[0] || null; }
+    return mejor('credito') || mejor('venta');
+  };
+  // Igual que servicio_nombre() de la base (el {servicio} del aviso de etapa)
+  var SRV_NOMBRE = { taxes: 'taxes', llc: 'LLC', inmigracion: 'trámite migratorio', otro: 'trámite', notaria: 'notaría', plan_irs: 'plan de pago con el IRS', franchise_tax: 'Franchise Tax', credito: 'reparación de crédito', contabilidad: 'contabilidad' };
+  A.preguntarCaso = async function (k, etapa) {
+    if (!k || k.etapa === etapa) return {};
+    if (k.servicio === 'credito') {
+      var cfg = await cfgPipelines();
+      var o = await A.tarjetaDeCaso(k);
+      var m = /^Ronda (\d+)$/.exec(etapa), camb = null;
+      if (m || etapa === 'Finalizado') {
+        if (!o || o.pipeline !== 'credito') return { sin_aviso: true }; // se crea en Disputa / Graduado en pausa
+        if (etapa === 'Finalizado') camb = o.etapa === 'graduado' ? null : { etapa: 'graduado' };
+        else if (Number(o.ciclo) !== Number(m[1]) || o.estado !== 'abierta') camb = { etapa: 'disputa', ciclo: Number(m[1]) };
+      } else if (etapa === 'Contrato' || etapa === 'Análisis') {
+        if (!o || o.pipeline !== 'venta' || o.estado !== 'abierta') return { sin_aviso: true };
+        if (casoDeTarjeta(o) !== etapa) camb = { etapa: etapa === 'Contrato' ? 'contrato' : 'analisis' };
+      }
+      if (!camb) return { sin_aviso: false };
+      var r = await preguntarEnvio(o, camb, cfg);
+      return r ? { sin_aviso: !!r.pausar } : null;
+    }
+    // Demás servicios: el aviso de etapa por WhatsApp (Ajustes → Mensajes)
+    var w = await A.recordar('ajuste-whatsapp', function () { return sb.from('ajustes').select('valor').eq('clave', 'whatsapp').maybeSingle().then(function (x) { return (x.data && x.data.valor) || {}; }); }, 60000);
+    var av = w.aviso_etapa || {};
+    var deuda = k.servicio === 'taxes' && etapa === 'Quedó con deuda';
+    if (!av.activo || !av.mensaje || k.servicio === 'contabilidad' || deuda) return { sin_aviso: false };
+    var nom = ((k.clientes && k.clientes.nombre) || '').trim().split(' ')[0];
+    var texto = String(av.mensaje).replace(/\{nombre\}/g, nom || '{nombre}').replace(/\{servicio\}/g, SRV_NOMBRE[k.servicio] || 'trámite').replace(/\{etapa\}/g, etapa);
+    var final = A.esFinal(k.servicio, etapa) && (w.resena || {}).activo && ['franchise_tax'].indexOf(k.servicio) === -1;
+    return new Promise(function (listo) {
+      var hecho = false;
+      function fin(v) { if (hecho) return; hecho = true; obs.disconnect(); listo(v); }
+      var extra = el('div', { class: 'pl-preg' }, [
+        el('p', { text: 'Al pasar a «' + etapa + '» le sale este WhatsApp:' }),
+        el('div', { class: 'pl-agr-burbuja' }, [el('p', { text: texto })]),
+        final ? el('p', { class: 'muted', text: 'Como termina el trámite, al día siguiente también se le pide una reseña.' }) : null,
+        !horarioAbierto() ? el('p', { class: 'muted', text: '🌙 Ahora es fuera de horario: saldría a las 9 a. m. del siguiente día hábil (lunes a sábado).' }) : null,
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Mover sin mensaje', onclick: function () { fin({ sin_aviso: true }); var md = extra.closest('.modal'); if (md) md.remove(); } })
+      ]);
+      A.modal({ titulo: (nom || 'Caso') + ' → ' + etapa, ok: 'Mover y enviar', campos: [], extra: extra, guardar: function () { fin({ sin_aviso: false }); } });
+      var obs = new MutationObserver(function () { if (!document.body.contains(extra)) fin(null); });
+      obs.observe(document.body, { childList: true, subtree: true });
+    });
+  };
 
   function nuevoLead(pipe, alGuardar) {
     var srvs = pipe === 'venta' ? ['credito'] : serviciosNoCredito();
