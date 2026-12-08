@@ -42,15 +42,24 @@
     etapa.value = k.etapa;
     etapa.addEventListener('change', async function () {
       var estado = k.estado === 'cancelado' ? 'cancelado' : (A.esFinal(k.servicio, etapa.value) ? 'completado' : 'activo');
-      var u = await sb.from('casos').update({ etapa: etapa.value, estado: estado }).eq('id', k.id);
+      var preg = A.preguntarCaso ? await A.preguntarCaso(k, etapa.value) : {};
+      if (!preg) { etapa.value = k.etapa; return; }
+      var u = await sb.from('casos').update({ etapa: etapa.value, estado: estado, sin_aviso: preg.sin_aviso }).eq('id', k.id);
       if (u.error) { A.toast('No se pudo cambiar la etapa.', 'error'); etapa.value = k.etapa; return; }
       A.toast('Etapa: ' + etapa.value); recargar();
     });
     var idx = s.etapas.indexOf(k.etapa);
+    var enPipe = el('div', { class: 'kc-pipe d-pipe' });
     var avance = sec('Avance', [
       el('div', { class: 'steps', 'data-svc': k.servicio, style: 'margin:0 0 12px' }, s.etapas.map(function (_, i) { return el('i', { class: i <= idx ? 'done' : '' }); })),
-      el('div', { class: 'row2', style: 'display:flex;gap:10px;align-items:center' }, [etapa, el('span', { class: 'pill ' + k.estado, text: { activo: 'Activo', completado: 'Completado', cancelado: 'Cancelado' }[k.estado] })])
+      el('div', { class: 'row2', style: 'display:flex;gap:10px;align-items:center' }, [etapa, el('span', { class: 'pill ' + k.estado, text: { activo: 'Activo', completado: 'Completado', cancelado: 'Cancelado' }[k.estado] })]),
+      enPipe
     ]);
+    // Crédito: dónde va en Pipelines (al mover uno se mueve el otro)
+    if (k.servicio === 'credito' && A.tarjetaDeCaso) A.tarjetaDeCaso(k).then(function (o) {
+      if (!o) { enPipe.textContent = 'Aún no tiene tarjeta en Pipelines: se crea sola al moverlo de etapa.'; return; }
+      enPipe.appendChild(el('a', { href: '#/pipelines/' + o.pipeline, onclick: function () { A.cerrarDrawer(); }, text: '↔ En Pipelines: ' + A.etapaPipelineTexto(o) }));
+    });
 
     var cuerpo = [avance, A.seccion('Resumen', [
       ['Cliente', el('a', { href: '#/clientes/' + k.cliente_id, class: 'link-btn', text: A.nombreDe(k.clientes || {}) })],

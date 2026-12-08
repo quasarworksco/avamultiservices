@@ -44,6 +44,11 @@
       guardar: async function (d, aviso) {
         if (base.cliente_id) d.cliente_id = base.cliente_id;
         if (d.estado !== 'cancelado' && A.esFinal(d.servicio, d.etapa)) d.estado = 'completado';
+        if (!nuevo && d.etapa !== caso.etapa && A.preguntarCaso) {
+          var preg = await A.preguntarCaso(Object.assign({}, caso, { servicio: d.servicio }), d.etapa);
+          if (!preg) return false;
+          d.sin_aviso = preg.sin_aviso;
+        }
         var q = nuevo ? sb.from('casos').insert(d) : sb.from('casos').update(d).eq('id', caso.id);
         var res = await q;
         if (res.error) { A.msg(aviso, 'No se pudo guardar el caso.'); return false; }
@@ -98,6 +103,16 @@
     if (r.error) { ui.board.innerHTML = ''; ui.board.appendChild(el('div', { class: 'empty', text: 'No se pudieron cargar los casos.' })); return; }
     casos = r.data || [];
     pintar();
+    cargarTarjetas();
+  }
+  // Dónde va cada caso de crédito en Pipelines (se mueven juntos)
+  var tarjetas = {};
+  async function cargarTarjetas() {
+    if (!A.etapaPipelineTexto) return;
+    var r = await sb.from('oportunidades').select('caso_id,pipeline,etapa,ciclo,estado,pausada').not('caso_id', 'is', null).in('pipeline', ['credito', 'venta']).order('created_at', { ascending: true }).limit(5000);
+    tarjetas = {};
+    (r.data || []).forEach(function (o) { var t = tarjetas[o.caso_id]; if (!t || o.estado === 'abierta' || (t.estado !== 'abierta' && o.pipeline === 'credito')) tarjetas[o.caso_id] = o; });
+    if (st.servicio === 'credito') pintar();
   }
 
   function visibles() {
@@ -136,6 +151,7 @@
             return el('div', { class: 'kc-docs' + (pr.revisar ? ' rev' : pr.listos === pr.total ? ' ok' : ''), title: pr.faltan.length ? 'Falta: ' + pr.faltan.join(', ') : 'Documentos completos' }, [
               A.icon(pr.listos === pr.total ? 'i-check' : 'i-file', 'icon-sm'), 'Docs ' + pr.listos + '/' + pr.total + (pr.revisar ? ' · ' + pr.revisar + ' por revisar' : '')]);
           })(),
+          tarjetas[k.id] && A.etapaPipelineTexto ? el('div', { class: 'kc-pipe', title: 'Así va en Pipelines: al mover uno se mueve el otro', text: '↔ ' + A.etapaPipelineTexto(tarjetas[k.id]).replace(/^[IV]+ · /, '') }) : null,
           el('div', { class: 'meta' }, [
             el('span', { class: tarde ? 'late' : '', text: k.estado === 'cancelado' ? 'Cancelado' : (k.fecha_entrega ? (tarde ? 'Vencido · ' : 'Entrega ') + A.fecha(k.fecha_entrega) : (k.precio != null ? A.dinero(k.precio) : 'Sin fecha')) }),
             ui.eq[k.responsable] ? el('span', { class: 'avatar', title: ui.eq[k.responsable], text: A.iniciales(ui.eq[k.responsable]) }) : null
@@ -158,14 +174,17 @@
   async function mover(id, etapa) {
     var k = casos.filter(function (x) { return x.id === id; })[0];
     if (!k || k.etapa === etapa) return;
+    var preg = A.preguntarCaso ? await A.preguntarCaso(k, etapa) : {};
+    if (!preg) { pintar(); return; }
     var antes = { etapa: k.etapa, estado: k.estado };
     k.etapa = etapa;
     if (k.estado !== 'cancelado') k.estado = A.esFinal(k.servicio, etapa) ? 'completado' : 'activo';
     pintar();
-    var r = await sb.from('casos').update({ etapa: k.etapa, estado: k.estado }).eq('id', id);
+    var r = await sb.from('casos').update({ etapa: k.etapa, estado: k.estado, sin_aviso: preg.sin_aviso }).eq('id', id);
     if (r.error) { Object.assign(k, antes); pintar(); A.toast('No se pudo mover el caso.', 'error'); return; }
-    A.deshacible(A.nombreDe(k.clientes || {}) + ' → ' + etapa, async function () {
-      var u = await sb.from('casos').update(antes).eq('id', id); if (u.error) throw u.error;
+    if (k.servicio === 'credito') cargarTarjetas();
+    A.deshacible(A.nombreDe(k.clientes || {}) + ' → ' + etapa + (k.servicio === 'credito' ? ' (y en Pipelines)' : ''), async function () {
+      var u = await sb.from('casos').update(Object.assign({ sin_aviso: true }, antes)).eq('id', id); if (u.error) throw u.error;
       Object.assign(k, antes); pintar();
     });
   }
