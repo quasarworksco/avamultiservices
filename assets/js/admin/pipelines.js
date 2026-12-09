@@ -18,11 +18,11 @@
       ['llamada', 'Llamada agendada', 'Eligió fecha y hora', 'i-phone', 'auto'],
       ['no_show', 'No llegó a la llamada', 'Ruta C · al momento, 12 h y 24 h con enlace para reagendar', 'i-clock', 'auto'],
       ['analisis', 'Análisis y propuesta', 'Revisar su caso y enviar la propuesta', 'i-gauge', 'manual'],
-      ['propuesta', 'Seguimiento a la propuesta', 'Por WhatsApp o llamada hasta que decida', 'i-send', 'manual'],
+      ['propuesta', 'Seguimiento a la propuesta', 'Mensajes los días 2, 5 y 10; si no decide, llamada NPS', 'i-send', 'auto'],
       ['pago', 'Pago', 'Factura enviada; al pagar pasa solo a contrato', 'i-dollar', 'manual'],
       ['contrato', 'Formulario y contrato', 'Llena el formulario, sube documentos y firma', 'i-edit', 'auto'],
       ['cerrado', 'Cerrado', 'Pagó y firmó: pasa solo a III · Crédito (Disputa, ronda 1)', 'i-check', 'manual'],
-      ['excluido', 'Excluido', 'No respondió o no quiere el servicio', 'i-x', 'manual']
+      ['excluido', 'Excluido', 'No respondió o no quiere el servicio. Recibe la promoción mensual si está activa', 'i-x', 'manual']
     ] },
     servicios: { n: 'II · Ventas Servicios', sub: 'Taxes, LLC, inmigración, notaría y los demás servicios, del lead al caso abierto', etapas: [
       ['lead', 'Lead nuevo', 'Todo lead entra aquí. Falta saber su nombre y el servicio', 'i-inbox', 'manual'],
@@ -467,6 +467,7 @@
         if (r.error) { A.toast('No se pudo cambiar.', 'error'); return; }
         A.cerrarDrawer(); A.toast(o.pausada ? 'Mensajes activados.' : 'Tarjeta en pausa: no le saldrán mensajes automáticos.'); alCambiar();
       } }, [A.icon(o.pausada ? 'i-send' : 'i-clock'), el('span', { text: o.pausada ? 'Activar mensajes' : 'Pausar mensajes' })]));
+      if (o.pipeline === 'venta' || o.pipeline === 'servicios') pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { transferir(o, cfg, alCambiar); } }, [A.icon('i-refresh'), el('span', { text: 'Pasar a ' + PIPES[o.pipeline === 'venta' ? 'servicios' : 'venta'].n })]));
       pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { perder(o, f.objecion.value, alCambiar); } }, [A.icon('i-x'), el('span', { text: o.pipeline === 'venta' ? 'Excluir' : o.pipeline === 'servicios' ? 'Perdido' : 'Cancelar servicio' })]));
     } else if (o.pipeline === 'credito' && o.estado === 'perdida') {
       pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: async function () { await sb.from('oportunidades').update({ estado: 'abierta' }).eq('id', o.id); A.cerrarDrawer(); A.toast('Tarjeta reabierta.'); alCambiar(); } }, [A.icon('i-refresh'), el('span', { text: 'Reabrir' })]));
@@ -492,6 +493,41 @@
     } }, [el('span', { text: 'Guardar' })]));
     A.drawer({ titulo: o.nombre || 'Oportunidad', meta: P.n + ' · ' + nombreEtapa(o.pipeline, o.etapa) + (o.pausada && o.estado === 'abierta' ? ' · en pausa' : ''), cuerpo: cuerpo, pie: [el('div', { class: 'row2 pl-pie' }, pie)] });
   }
+
+  /* Pasar una tarjeta al otro pipeline de ventas (cuando el lead entró en el que no le toca).
+     Se lleva su historia y se coloca en la etapa equivalente; antes de mover se pregunta por los mensajes. */
+  var A_SERVICIOS = { lead: 'lead', conversando: 'conversando', sin_respuesta: 'conversando', info_sin_respuesta: 'conversando', seguimiento: 'conversando', llamada: 'conversando', no_show: 'conversando', analisis: 'cotizacion', propuesta: 'cotizacion', pago: 'pago_inicial', contrato: 'documentos' };
+  var A_VENTA = { lead: 'lead', conversando: 'conversando', cotizacion: 'propuesta', seguimiento_cot: 'propuesta', pago_inicial: 'pago', documentos: 'contrato' };
+  function transferir(o, cfg, alCambiar) {
+    var destino = o.pipeline === 'venta' ? 'servicios' : 'venta';
+    var fin = { venta: ['cerrado', 'excluido'], servicios: ['ganado', 'perdido'] }[destino];
+    var etapas = PIPES[destino].etapas.filter(function (e) { return fin.indexOf(e[0]) === -1; });
+    var def = (destino === 'servicios' ? A_SERVICIOS : A_VENTA)[o.etapa] || 'conversando';
+    var campos = [{ k: 'etapa', label: 'Etapa en ' + PIPES[destino].n, type: 'select', value: def, options: etapas.map(function (e, i) { return [e[0], (i + 1) + '. ' + e[1]]; }) }];
+    if (destino === 'servicios') campos.push({ k: 'servicio', label: '¿Qué servicio necesita?', type: 'select', value: o.servicio && o.servicio !== 'credito' ? o.servicio : '',
+      options: [['', 'Elige el servicio…']].concat(serviciosNoCredito().map(function (k) { return [k, A.SERVICIOS[k].label]; })) });
+    A.modal({
+      titulo: 'Pasar a ' + PIPES[destino].n, ok: 'Continuar', campos: campos,
+      extra: el('p', { class: 'muted', text: (o.nombre || 'La tarjeta') + ' sale de ' + PIPES[o.pipeline].n + ' (' + nombreEtapa(o.pipeline, o.etapa) + ') y se lleva sus notas, chat y responsable. Los mensajes pendientes de la etapa anterior se cancelan.' }),
+      guardar: function (d, aviso) {
+        if (destino === 'servicios' && !d.servicio) { A.msg(aviso, 'Elige el servicio.'); return false; }
+        if (d.etapa !== 'lead' && !(o.nombre || '').trim()) { A.msg(aviso, 'Primero escribe el nombre del cliente en la tarjeta.'); return false; }
+        setTimeout(async function () {
+          var camb = { pipeline: destino, etapa: d.etapa, servicio: destino === 'venta' ? 'credito' : d.servicio,
+            notas: left((o.notas ? o.notas + '\n' : '') + 'Pasada desde ' + PIPES[o.pipeline].n + ' (' + nombreEtapa(o.pipeline, o.etapa) + ') el ' + new Date().toLocaleDateString('es-US') + '.', 4000) };
+          camb = await preguntarEnvio(o, camb, cfg);
+          if (!camb) return;
+          var u = await sb.from('oportunidades').update(camb).eq('id', o.id).select('pipeline,etapa').single();
+          if (u.error) { A.toast(errorTarjeta(u.error), 'error'); return; }
+          if (o.conversacion_id && camb.servicio) await sb.from('conversaciones').update({ servicio: camb.servicio }).eq('id', o.conversacion_id);
+          A.cerrarDrawer();
+          A.toast((o.nombre || 'Tarjeta') + ' → ' + PIPES[u.data.pipeline].n + ' · ' + nombreEtapa(u.data.pipeline, u.data.etapa) + '.', 'ok');
+          alCambiar();
+        }, 0);
+      }
+    });
+  }
+  function left(t, n) { return String(t).slice(0, n); }
 
   async function convertir(o, alCambiar) {
     var partes = String(o.nombre || '').trim().split(/\s+/);
@@ -1094,6 +1130,41 @@
     box.appendChild(el('div', { class: 'card', style: 'margin-top:14px' }, [el('h3', { class: 't', text: 'Cobros' }),
       el('div', { class: 'pl-auto-b' }, [el('label', { class: 'pl-auto-t' }, [fT, el('span', { text: 'Recordatorios de facturas sin pagar' })]), el('label', { class: 'pl-auto-d' }, [el('span', { class: 'muted', text: 'Días:' }), fD]), fM,
         el('small', { class: 'muted', text: 'Variables: {nombre} {numero} {monto} {concepto} {link}. Los cobros nunca salen solos: siempre esperan tu aprobación en «Por enviar».' })])
+    ]));
+
+    // Promo mensual a excluidos y perdidos
+    var pr = cfg.excluidos_promo = cfg.excluidos_promo || { activo: false, cada_dias: 30, max: 6, por_hora: 8, mensajes: { venta: [], servicios: [] } };
+    pr.mensajes = pr.mensajes || { venta: [], servicios: [] };
+    var prT = el('input', { type: 'checkbox', disabled: !puede }); prT.checked = !!pr.activo;
+    prT.addEventListener('change', function () { pr.activo = prT.checked; guardar(); });
+    function numPromo(k, label, def, min, max) {
+      var i = el('input', { class: 'input sm', type: 'number', min: String(min), max: String(max), disabled: !puede, style: 'max-width:90px' }); i.value = pr[k] || def;
+      i.addEventListener('input', function () { pr[k] = Math.max(min, Math.min(Number(i.value) || def, max)); guardar(); });
+      return el('label', { class: 'pl-auto-d' }, [el('span', { text: label }), i]);
+    }
+    function textosPromo(pipe, titulo) {
+      var lista = pr.mensajes[pipe] = pr.mensajes[pipe] || [];
+      var cajas = el('div', { class: 'pl-pasos' });
+      function pintarCajas() {
+        cajas.innerHTML = '';
+        lista.forEach(function (t, i) {
+          var ta = el('textarea', { class: 'input', rows: 3, maxlength: 1000, disabled: !puede }); ta.value = t;
+          ta.addEventListener('input', function () { lista[i] = ta.value; guardar(); });
+          cajas.appendChild(el('div', { class: 'pl-paso' }, [el('b', { text: 'Mes ' + (i + 1) + (lista.length > 1 ? ' (y se repite en orden)' : '') }), ta,
+            puede ? el('button', { class: 'link-btn danger', type: 'button', text: 'Quitar', onclick: function () { lista.splice(i, 1); guardar(); pintarCajas(); } }) : null]));
+        });
+        if (puede && lista.length < 12) cajas.appendChild(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '+ Agregar mensaje', onclick: function () { lista.push('Hola {nombre}! \n\nSi prefieres no recibir estos mensajes, responde BAJA.'); guardar(); pintarCajas(); } }));
+      }
+      pintarCajas();
+      return el('div', { style: 'margin-top:10px' }, [el('b', { text: titulo }), cajas]);
+    }
+    box.appendChild(el('div', { class: 'card', style: 'margin-top:14px' }, [el('h3', { class: 't', text: 'Promoción mensual a excluidos y perdidos' }),
+      el('p', { class: 'muted', text: 'Una vez al mes les manda una promoción a los leads de «Excluido» (Ventas Crédito) y «Perdido» (Ventas Servicios). Sale de lunes a sábado entre 10 a. m. y 6 p. m., pocos por hora para cuidar el WhatsApp. No se le manda a quien pidió BAJA, dijo que no le interesa, no califica, ya tiene otra tarjeta abierta o un caso activo. Si responde, su tarjeta vuelve sola a «En conversación».' }),
+      el('div', { class: 'pl-auto-b' }, [el('label', { class: 'pl-auto-t' }, [prT, el('span', { text: 'Mandar la promoción mensual' })])]),
+      el('div', { class: 'pl-reglas' }, [numPromo('cada_dias', 'Cada cuántos días', 30, 7, 120), numPromo('max', 'Máximo de promociones por persona', 6, 1, 24), numPromo('por_hora', 'Máximo de mensajes por hora', 8, 1, 30)]),
+      textosPromo('venta', 'Mensajes para excluidos de Ventas Crédito'),
+      textosPromo('servicios', 'Mensajes para perdidos de Ventas Servicios'),
+      el('small', { class: 'muted', text: 'Variables: {nombre}. Cada mes usa el siguiente mensaje de la lista. Deja siempre la línea de BAJA. Salen como «Campaña» y esperan tu aprobación en «Por enviar», así revisas cada mes a quién le llega.' })
     ]));
   }
 })();
