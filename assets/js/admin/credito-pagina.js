@@ -29,6 +29,11 @@
           el('div', { class: 'cot-vista' + (p.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'), el('span', { text: p.vistas ? 'La abrió ' + (p.vistas === 1 ? '1 vez' : p.vistas + ' veces') + ' · primera vez ' + A.hace(p.vista_at) : 'Aún no la abre' })])]),
         el('div', { class: 'disp-act' }, [
           el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
+          el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: async function () {
+            var x = await sb.from('paginas_credito').select('id,token,tipo,ronda,datos').eq('id', p.id).single();
+            if (x.error) { A.toast('No se pudo abrir.', 'error'); return; }
+            generador(k, reportes, recargar, x.data);
+          } }),
           el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar(k, p); } }),
           el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
             if (!confirm('¿Anular esta página? El enlace dejará de funcionar.')) return;
@@ -69,15 +74,25 @@
     var L = window.AVA_REPORTE.lineas(await textoPDF(archivo));
     var texto = L.map(function (l) { return l.texto; }).join(' ');
     if (texto.replace(/\s|\|/g, '').length < 100) return { tipo: 'imagen', archivo: archivo };
-    if (/reimport|credit\s*repair\s*cloud|creditrepaircloud/i.test(texto)) return { tipo: 'crc', archivo: archivo, datos: window.AVA_CREDITO.leerCRC(L) };
+    var crc = window.AVA_CREDITO.leerCRC(L);
+    if (crc.valido || /credit\s*repair\s*cloud|creditrepaircloud/i.test(texto)) return { tipo: 'crc', archivo: archivo, datos: crc };
     var an = window.AVA_CREDITO.leerAnalisis(L);
     return { tipo: 'analisis', archivo: archivo, datos: an };
+  }
+  function crcInfo(c) {
+    var regs = c.eliminadas.reduce(function (a, e) { return a + e.buros.length; }, 0) + c.consultas.length;
+    if (!regs) return 'No encontré eliminaciones en este resumen: agrégalas a mano abajo si hace falta';
+    var t = c.eliminadas.length + (c.eliminadas.length === 1 ? ' cuenta' : ' cuentas') + ' y ' + c.consultas.length + (c.consultas.length === 1 ? ' consulta eliminadas' : ' consultas eliminadas') + ' (' + regs + ' registros)';
+    if (c.totales && c.totales.eliminados != null && c.totales.eliminados !== regs) t += ' · ⚠ Credit Repair Cloud dice ' + c.totales.eliminados + ': revisa la lista';
+    return t;
   }
   var NOMBRE_DOC = { reporte: 'Reporte 3B de SmartCredit', crc: 'Resultados de la ronda (Credit Repair Cloud)', analisis: 'Análisis anterior', imagen: 'PDF sin texto (imagen o escaneo)' };
 
   /* ---------- Generador ---------- */
-  async function generador(k, reportes, recargar) {
-    var cli = (await sb.from('clientes').select('nombre,apellidos,telefono').eq('id', k.cliente_id).single()).data || {};
+  async function generador(k, reportes, recargar, pagina) {
+    var r0 = await Promise.all([sb.from('clientes').select('nombre,apellidos,telefono').eq('id', k.cliente_id).single(), sb.from('ajustes').select('valor').eq('clave', 'negocio').maybeSingle()]);
+    var cli = r0[0].data || {}, negocio = (r0[1].data && r0[1].data.valor) || {};
+    var linkCS = negocio.link_creditstrong || '';
     var docs = [], st = { tipo: null, ronda: rondaDelCaso(k), antesId: '', quitar: {} };
     var cuerpo = el('div', { class: 'pc-gen' });
     var archivo = el('input', { type: 'file', accept: 'application/pdf', multiple: true, hidden: true });
@@ -91,12 +106,13 @@
     zona.addEventListener('drop', function (e) { e.preventDefault(); zona.classList.remove('on'); agregar(Array.prototype.slice.call(e.dataTransfer.files).filter(function (f) { return /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name); })); });
     var lista = el('div', { class: 'pc-docs' });
     var vista = el('div', { class: 'pc-vista' });
-    cuerpo.appendChild(zona); cuerpo.appendChild(archivo); cuerpo.appendChild(lista); cuerpo.appendChild(vista);
+    if (!pagina) { cuerpo.appendChild(zona); cuerpo.appendChild(archivo); cuerpo.appendChild(lista); }
+    cuerpo.appendChild(vista);
 
     var aviso = el('div', { class: 'msg', hidden: true });
-    var crear = el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: publicar }, [A.icon('i-send', 'icon-sm'), el('span', { text: 'Crear página y enlace' })]);
+    var crear = el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: publicar }, [A.icon(pagina ? 'i-check' : 'i-send', 'icon-sm'), el('span', { text: pagina ? 'Guardar cambios' : 'Crear página y enlace' })]);
     var bg = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Generar página de crédito' }, [el('div', { class: 'modal-card cr-card' }, [
-      el('div', { class: 'modal-head' }, [el('h2', { text: 'Página de crédito · ' + [cli.nombre, cli.apellidos].filter(Boolean).join(' ') }), el('button', { class: 'x', type: 'button', 'aria-label': 'Cerrar', onclick: cerrar }, [A.icon('i-x', 'icon-sm')])]),
+      el('div', { class: 'modal-head' }, [el('h2', { text: (pagina ? 'Editar página · ' : 'Página de crédito · ') + [cli.nombre, cli.apellidos].filter(Boolean).join(' ') }), el('button', { class: 'x', type: 'button', 'aria-label': 'Cerrar', onclick: cerrar }, [A.icon('i-x', 'icon-sm')])]),
       el('div', { class: 'modal-body' }, [cuerpo]),
       el('div', { class: 'cr-pie' }, [aviso, el('div', { class: 'cr-pie-a' }, [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Cancelar', onclick: cerrar }), crear])])
     ])]);
@@ -104,6 +120,12 @@
     function esc(e) { if (e.key === 'Escape') cerrar(); }
     document.addEventListener('keydown', esc);
     document.body.appendChild(bg);
+    // Editar una página ya creada: mismos datos, el enlace no cambia
+    if (pagina) {
+      st.ronda = pagina.ronda || st.ronda;
+      calc = { tipo: pagina.tipo, datos: JSON.parse(JSON.stringify(pagina.datos || {})), F: { previos: [], subidos: [], crc: null, an: null }, estrategia: !!(pagina.datos || {}).estrategia, edicion: true };
+      setTimeout(pintarVista, 0);
+    }
 
     async function agregar(fs) {
       for (var i = 0; i < fs.length; i++) {
@@ -119,8 +141,8 @@
       lista.innerHTML = '';
       docs.forEach(function (d, i) {
         var info = d.tipo === 'reporte' ? 'Reporte del ' + A.fecha(d.datos.fecha || A.hoyISO()) + ' · ' + BUROS.map(function (b) { return BN[b] + ' ' + (d.datos.puntajes[b] || '—'); }).join(' · ')
-          : d.tipo === 'crc' ? (d.datos.eliminadas.length + d.datos.consultas.length ? (d.datos.eliminadas.length + ' cuentas y ' + d.datos.consultas.length + ' consultas marcadas como eliminadas') : 'No encontré eliminaciones en este resumen: revisa abajo y agrégalas a mano si hace falta')
-          : d.tipo === 'analisis' ? (d.datos.valido ? 'Puntajes de entonces: ' + BUROS.map(function (b) { return BN[b] + ' ' + (d.datos.puntajes[b] || '—'); }).join(' · ') : 'No encontré los puntajes: escríbelos abajo')
+          : d.tipo === 'crc' ? crcInfo(d.datos)
+          : d.tipo === 'analisis' ? (d.datos.valido ? 'Del ' + (d.datos.fecha ? A.fecha(d.datos.fecha) : '—') + ' · ' + BUROS.map(function (b) { return BN[b] + ' ' + (d.datos.puntajes[b] || '—'); }).join(' · ') + ' · ' + d.datos.negativas.length + ' cuentas negativas · ' + (d.datos.total_consultas || 0) + ' consultas' : 'No encontré los puntajes: escríbelos abajo')
           : d.tipo === 'leyendo' ? 'Leyendo…' : d.tipo === 'imagen' ? 'No se puede leer: guárdalo como PDF con texto (Imprimir → Guardar como PDF)' : 'No se pudo leer: ' + (d.error || '');
         lista.appendChild(el('div', { class: 'pc-doc' + (d.tipo === 'imagen' || d.tipo === 'error' ? ' mal' : '') }, [A.icon(d.tipo === 'leyendo' ? 'i-clock' : 'i-file', 'icon-sm'),
           el('div', null, [el('b', { text: NOMBRE_DOC[d.tipo] || d.archivo.name }), el('div', { class: 'muted', text: d.archivo.name + ' · ' + info })]),
@@ -151,16 +173,21 @@
       }
       var hayAntes = F.previos.length || F.crc || F.an;
       var tipo = st.tipo || (hayAntes ? 'ronda' : 'analisis');
-      // Reporte «antes»: el elegido, o el último anterior al nuevo
-      var antes = null;
+      // «Antes»: el análisis anterior si se subió; si no, el último reporte guardado antes del nuevo (o el que se elija)
+      var antes = null, eleccion = st.antesId || (F.an && F.an.valido ? 'an' : String(F.previos.length - 1));
       if (tipo === 'ronda') {
-        antes = F.previos.filter(function (r, i) { return st.antesId ? String(i) === st.antesId : false; })[0] || F.previos[F.previos.length - 1] || null;
-        if (!antes && F.an && F.an.valido) antes = { puntajes: F.an.puntajes, fecha_reporte: F.an.fecha };
+        if (eleccion === 'an' && F.an && F.an.valido) antes = window.AVA_CREDITO.antesDeAnalisis(F.an);
+        else antes = F.previos[Number(eleccion)] || F.previos[F.previos.length - 1] || (F.an && F.an.valido ? window.AVA_CREDITO.antesDeAnalisis(F.an) : null);
       }
+      st.eleccion = eleccion;
       var inicial = F.previos[0] && F.previos[0] !== antes ? F.previos[0] : null;
       var datos = tipo === 'ronda' ? window.AVA_CREDITO.ronda(antes, F.nuevo, F.crc, inicial) : window.AVA_CREDITO.analisis(F.nuevo);
-      if (tipo === 'ronda' && !antes && F.an && F.an.valido) datos.antes.puntajes = F.an.puntajes;
-      calc = { tipo: tipo, datos: datos, F: F };
+      datos.puntajes_dudosos = !!(tipo === 'ronda' && antes && antes.negativas_lista && F.an && F.an.puntajes_dudosos);
+      // Con las tres cosas (reporte nuevo, resultados de la ronda y análisis anterior) va también la estrategia de tradelines
+      var conEstrategia = st.estrategia != null ? st.estrategia : !!(tipo === 'ronda' && F.crc && F.an && F.subidos.length);
+      // Lo que se editó de la estrategia no se pierde al cambiar otra opción
+      if (tipo === 'ronda' && conEstrategia) datos.estrategia = st.estr = st.estr || window.AVA_CREDITO.tradelines(F.nuevo, { link_creditstrong: linkCS });
+      calc = { tipo: tipo, datos: datos, F: F, estrategia: conEstrategia };
       pintarVista();
     }
 
@@ -168,19 +195,31 @@
       var F = calc.F, d = calc.datos;
       vista.innerHTML = '';
       var tipoSel = el('select', { class: 'input sm' }, [el('option', { value: 'analisis', text: TIPO.analisis }), el('option', { value: 'ronda', text: TIPO.ronda })]);
-      tipoSel.value = calc.tipo;
+      tipoSel.value = calc.tipo; tipoSel.disabled = !!calc.edicion;
       tipoSel.addEventListener('change', function () { st.tipo = tipoSel.value; calcular(); });
       var fila = [el('label', { class: 'fi-campo' }, [el('span', { text: 'Página' }), tipoSel])];
       if (calc.tipo === 'ronda') {
         var rn = el('input', { class: 'input sm', type: 'number', min: '1', max: '12', style: 'max-width:90px' }); rn.value = st.ronda;
         rn.addEventListener('input', function () { st.ronda = Math.max(1, Math.min(12, Number(rn.value) || 1)); });
         fila.push(el('label', { class: 'fi-campo' }, [el('span', { text: 'Ronda' }), rn]));
-        if (F.previos.length) {
-          var an = el('select', { class: 'input sm' }, F.previos.map(function (r, i) { return el('option', { value: String(i), text: 'Reporte del ' + A.fecha(r.fecha_reporte || (r.created_at || '').slice(0, 10) || A.hoyISO()) }); }));
-          an.value = st.antesId || String(F.previos.length - 1);
+        var ops = F.previos.map(function (r, i) { return el('option', { value: String(i), text: 'Reporte del ' + A.fecha(r.fecha_reporte || (r.created_at || '').slice(0, 10) || A.hoyISO()) }); });
+        if (F.an && F.an.valido) ops.push(el('option', { value: 'an', text: 'Análisis anterior (PDF)' + (F.an.fecha ? ' del ' + A.fecha(F.an.fecha) : '') }));
+        if (ops.length) {
+          var an = el('select', { class: 'input sm' }, ops);
+          an.value = st.eleccion;
           an.addEventListener('change', function () { st.antesId = an.value; calcular(); });
           fila.push(el('label', { class: 'fi-campo' }, [el('span', { text: 'Comparar contra' }), an]));
         }
+        var est = el('input', { type: 'checkbox' }); est.checked = !!calc.estrategia;
+        est.addEventListener('change', function () {
+          st.estrategia = est.checked;
+          if (!calc.edicion) { calcular(); return; }
+          calc.estrategia = est.checked;
+          if (est.checked) calc.datos.estrategia = calc.guardada || window.AVA_CREDITO.tradelines(reportes[reportes.length - 1] || { puntajes: calc.datos.despues.puntajes }, { link_creditstrong: linkCS });
+          else { calc.guardada = calc.datos.estrategia; delete calc.datos.estrategia; }
+          pintarVista();
+        });
+        fila.push(el('label', { class: 'pc-chk', style: 'margin-bottom:8px' }, [est, el('span', { text: 'Incluir estrategia de tradelines' })]));
       }
       vista.appendChild(el('div', { class: 'pc-fila' }, fila));
 
@@ -195,20 +234,26 @@
       if (calc.tipo === 'ronda') {
         vista.appendChild(el('div', { class: 'pc-pts2' }, [puntos(d.antes.puntajes, 'Puntajes antes'), puntos(d.despues.puntajes, 'Puntajes ahora')]));
         if (!F.previos.length && !(F.an && F.an.valido)) vista.appendChild(el('p', { class: 'muted', text: 'No hay un reporte anterior para comparar: escribe los puntajes de antes o sube el análisis anterior.' }));
+        if (d.puntajes_dudosos) vista.appendChild(el('div', { class: 'alert warn', text: 'Los puntajes de antes los tomé de la frase del análisis en orden TransUnion, Experian, Equifax. Revisa que estén en su buró.' }));
         var n = d.numeros;
         vista.appendChild(el('div', { class: 'pc-num' }, [
           numero(n.eliminados, 'registros eliminados'),
           numero((n.negativas_antes != null ? n.negativas_antes + ' → ' : '') + n.negativas_despues, 'cuentas negativas (por buró)'),
           numero((n.consultas_antes != null ? n.consultas_antes + ' → ' : '') + n.consultas_despues, 'consultas'),
-          n.puntos != null ? numero((n.puntos > 0 ? '+' : '') + n.puntos, 'puntos en total') : null
+          n.puntos != null ? numero((n.puntos > 0 ? '+' : '') + n.puntos, 'puntos en total') : null,
+          n.deuda_eliminada ? numero(A.dinero(n.deuda_eliminada), 'deuda negativa eliminada') : null
         ]));
         vista.appendChild(listaEditable('Cuentas eliminadas', d.eliminadas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'eliminadas'));
         if (d.corregidas.length) vista.appendChild(listaEditable('Cuentas que ya salen al día', d.corregidas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'corregidas'));
         vista.appendChild(listaEditable('Consultas eliminadas', d.consultas_eliminadas, function (x) { return x.empresa + (x.fecha ? ' · ' + A.fecha(x.fecha) : '') + ' · ' + burosTxt([x.buro]); }, 'consultas_eliminadas'));
         if (d.personal_corregido.length) vista.appendChild(listaEditable('Datos personales corregidos', d.personal_corregido, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, 'personal_corregido'));
         vista.appendChild(agregarEliminado(d));
+        var ep = d.errores_pendientes || { nombres: [], direcciones: [] };
+        vista.appendChild(listaEditable('Errores de nombre que siguen', ep.nombres, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }));
+        vista.appendChild(listaEditable('Errores de dirección que siguen', ep.direcciones, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }));
         d.siguiente = d.siguiente != null ? d.siguiente : textoSiguiente(d);
         vista.appendChild(texto('Lo que sigue (lo ve el cliente)', d, 'siguiente', 4));
+        if (d.estrategia) vista.appendChild(editorEstrategia(d.estrategia));
       } else {
         vista.appendChild(puntos(d.puntajes, 'Puntajes del reporte del ' + A.fecha(d.fecha_reporte || A.hoyISO())));
         vista.appendChild(el('div', { class: 'pc-num' }, [numero(d.totales.negativas, 'cuentas negativas'), numero(A.dinero(d.totales.balance), 'en balances negativos'), numero(d.totales.consultas, 'consultas'), numero(d.totales.errores, 'errores de nombre y dirección')]));
@@ -270,10 +315,21 @@
         if (!BUROS.some(function (b) { return d.antes.puntajes[b]; })) { A.msg(aviso, 'Faltan los puntajes de antes para mostrar cuánto subió.'); return; }
         // Las cuentas que siguen se muestran sin balance ni número
         d.pendientes = (d.pendientes || []).map(function (c) { return { cuenta: c.cuenta, buros: c.buros }; });
-        d.consultas_pendientes = (d.consultas_pendientes || []).length;
+        if (Array.isArray(d.consultas_pendientes)) d.consultas_pendientes = d.consultas_pendientes.length;
       }
       crear.disabled = true;
       try {
+        // El enlace de CreditStrong se guarda para las próximas páginas
+        if (d.estrategia && (d.estrategia.creditstrong_link || '') !== linkCS) {
+          linkCS = d.estrategia.creditstrong_link || '';
+          await sb.from('ajustes').update({ valor: Object.assign({}, negocio, { link_creditstrong: linkCS }) }).eq('clave', 'negocio');
+        }
+        if (calc.edicion) {
+          var up0 = await sb.from('paginas_credito').update({ datos: d, ronda: calc.tipo === 'ronda' ? st.ronda : null }).eq('id', pagina.id).select('id,token,tipo,ronda').single();
+          if (up0.error) throw new Error('No se pudieron guardar los cambios.');
+          cerrar(); recargar(); A.toast('Página actualizada. El enlace es el mismo.', 'ok');
+          crear.disabled = false; return;
+        }
         // Los reportes nuevos quedan en el historial del caso; los demás PDF, en sus documentos
         var F = calc.F;
         for (var i = 0; i < F.subidos.length; i++) {
@@ -307,9 +363,46 @@
     return (n ? n + ', ' : '') + 'revisamos tu reporte de los 3 burós. Aquí tienes lo que encontramos y el plan que vamos a seguir para mejorar tu crédito.';
   }
   function textoSiguiente(d) {
-    var q = (d.pendientes || []).length;
-    return q ? 'Ya preparamos la siguiente ronda: vamos a seguir con ' + (q === 1 ? 'la cuenta negativa que queda' : 'las ' + q + ' cuentas negativas que quedan') + ' y las consultas que aún aparecen. Cada mes te mostramos tu avance.'
-      : 'Tu reporte ya no muestra cuentas negativas. Ahora nos enfocamos en mantenerlo limpio y en que tu puntaje siga subiendo.';
+    var q = (d.pendientes || []).length, c = (d.consultas_pendientes || []).length, ep = d.errores_pendientes || {};
+    var e = (ep.nombres || []).length + (ep.direcciones || []).length;
+    var partes = [];
+    if (q) partes.push(q === 1 ? 'la cuenta negativa que queda' : 'las ' + q + ' cuentas negativas que quedan');
+    if (c) partes.push(c === 1 ? 'la consulta que aún aparece' : 'las ' + c + ' consultas que aún aparecen');
+    if (e) partes.push('corregir ' + (e === 1 ? 'el error de nombre o dirección que sigue' : 'los ' + e + ' errores de nombre y dirección que siguen') + ' en tu reporte');
+    if (!partes.length) return 'Tu reporte ya no muestra cuentas negativas ni consultas. Ahora nos enfocamos en mantenerlo limpio y en que tu puntaje siga subiendo.';
+    return 'En la siguiente ronda vamos con ' + partes.join(', ').replace(/, ([^,]*)$/, ' y $1') + '. Cada ronda te mostramos tu avance.';
+  }
+
+  /* Editor de la estrategia de tradelines: todo se puede cambiar antes de mandarla */
+  function editorEstrategia(e) {
+    function area(label, k, filas) {
+      var t = el('textarea', { class: 'input', rows: filas || 3, maxlength: 3000 }); t.value = e[k] || '';
+      t.addEventListener('input', function () { e[k] = t.value; });
+      return el('label', { class: 'fi-campo pc-tx' }, [el('span', { text: label }), t]);
+    }
+    function lineas(label, k) {
+      var t = el('textarea', { class: 'input', rows: Math.max(3, (e[k] || []).length + 1), maxlength: 3000 }); t.value = (e[k] || []).join('\n');
+      t.addEventListener('input', function () { e[k] = t.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); });
+      return el('label', { class: 'fi-campo pc-tx' }, [el('span', { text: label + ' (uno por línea)' }), t]);
+    }
+    var orden = el('div', { class: 'pc-orden' }, (e.orden || []).map(function (o) {
+      function inp(k, ph) { var i = el('input', { class: 'input sm', placeholder: ph, maxlength: 200 }); i.value = o[k] || ''; i.addEventListener('input', function () { o[k] = i.value; }); return i; }
+      return el('div', { class: 'pc-orden-i' }, [inp('cuando', 'Cuándo'), inp('que', 'Qué hacer'), inp('texto', 'Detalle')]);
+    }));
+    var link = el('input', { class: 'input sm', type: 'url', placeholder: 'https://…', maxlength: 500 }); link.value = e.creditstrong_link || '';
+    link.addEventListener('input', function () { e.creditstrong_link = link.value.trim(); });
+    return el('div', { class: 'pc-estr' }, [el('b', { text: 'Estrategia de tradelines' }),
+      el('p', { class: 'muted', text: 'Se arma con su reporte nuevo. Revisa y ajusta lo que quieras: así lo verá el cliente.' }),
+      area('Situación actual', 'situacion', 4),
+      el('div', { class: 'fi-campo' }, [el('span', { text: 'Orden recomendado' }), orden]),
+      lineas('Usuario autorizado: requisitos', 'au_requisitos'),
+      el('label', { class: 'fi-campo' }, [el('span', { text: 'Tu enlace de CreditStrong (se guarda para las próximas)' }), link]),
+      lineas('CreditStrong (Plan Installment): paso a paso', 'creditstrong_pasos'),
+      lineas('Experian Boost: paso a paso', 'boost_pasos'),
+      area('Cómo manejar su tarjeta', 'tarjeta', 4),
+      lineas('Lo que sí debe hacer', 'si'),
+      lineas('Lo que NO debe hacer', 'no'),
+      area('Resumen final', 'resumen', 3)]);
   }
 
   /* ---------- Enviar el enlace ---------- */
