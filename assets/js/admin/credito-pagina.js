@@ -30,7 +30,7 @@
         el('div', { class: 'disp-act' }, [
           el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
           el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: async function () {
-            var x = await sb.from('paginas_credito').select('id,token,tipo,ronda,datos').eq('id', p.id).single();
+            var x = await sb.from('paginas_credito').select('id,token,tipo,ronda,datos,brief').eq('id', p.id).single();
             if (x.error) { A.toast('No se pudo abrir.', 'error'); return; }
             generador(k, reportes, recargar, x.data);
           } }),
@@ -94,7 +94,7 @@
     var cli = r0[0].data || {}, negocio = (r0[1].data && r0[1].data.valor) || {};
     var linkCS = negocio.link_creditstrong || '';
     var nomCli = [cli.nombre, cli.apellidos].filter(Boolean).join(' ').trim();
-    var docs = [], st = { tipo: null, ronda: rondaDelCaso(k), antesId: '', quitar: {} };
+    var docs = [], st = { tipo: null, ronda: rondaDelCaso(k), antesId: '', quitar: {}, brief: Object.assign({ meta: '', notas: '', destacar: '', evitar: '' }, (pagina && pagina.brief) || {}) };
     var cuerpo = el('div', { class: 'pc-gen' });
     var archivo = el('input', { type: 'file', accept: 'application/pdf', multiple: true, hidden: true });
     archivo.addEventListener('change', function () { var fs = Array.prototype.slice.call(archivo.files); archivo.value = ''; agregar(fs); });
@@ -223,6 +223,7 @@
         fila.push(el('label', { class: 'pc-chk', style: 'margin-bottom:8px' }, [est, el('span', { text: 'Incluir estrategia de tradelines' })]));
       }
       vista.appendChild(el('div', { class: 'pc-fila' }, fila));
+      vista.appendChild(panelIA());
 
       // Puntajes (se pueden corregir a mano)
       function puntos(obj, titulo) {
@@ -267,6 +268,101 @@
       }
       d.mensaje = d.mensaje != null ? d.mensaje : textoIntro(calc.tipo, d, cli);
       vista.appendChild(texto('Mensaje de bienvenida (arriba de la página)', d, 'mensaje', 3));
+    }
+    /* Redactar con IA (opcional): brief interno + textos a la medida. Los números y las listas no cambian */
+    function panelIA() {
+      var b = st.brief;
+      function campo(label, k, filas, ph) {
+        var t = el('textarea', { class: 'input', rows: filas, maxlength: 1500, placeholder: ph }); t.value = b[k] || '';
+        t.addEventListener('input', function () { b[k] = t.value; });
+        return el('label', { class: 'fi-campo pc-tx' }, [el('span', { text: label }), t]);
+      }
+      var msg = el('div', { class: 'pc-ia-msg' });
+      var btn = el('button', { type: 'button', class: 'btn btn-dark btn-sm' }, [A.icon('i-sparkles', 'icon-sm'), el('span', { text: 'Redactar con IA' })]);
+      var deshacer = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Volver a los textos anteriores', hidden: !st.antesIA });
+      deshacer.onclick = function () { if (!st.antesIA) return; aplicar(st.antesIA); st.antesIA = null; A.toast('Volví a los textos anteriores.'); pintarVista(); };
+      btn.onclick = async function () {
+        var pedido = pedidoIA();
+        btn.disabled = true; msg.className = 'pc-ia-msg muted'; msg.textContent = 'Redactando con los datos de los documentos y tu brief… puede tardar unos segundos.';
+        try {
+          var r = await sb.functions.invoke('ia-credito', { body: pedido.cuerpo });
+          var res = r.data || {};
+          if (r.error) { try { res = await r.error.context.json(); } catch (_) { res = { error: 'No se pudo conectar con la IA.' }; } }
+          if (res.error) throw new Error(res.error);
+          var nuevos = res.textos || {};
+          if (!Object.keys(nuevos).length) throw new Error('La IA no devolvió textos. Intenta de nuevo.');
+          st.antesIA = st.antesIA || pedido.actuales;
+          aplicar(nuevos);
+          st.avisosIA = res.avisos || [];
+          A.toast('Listo: revisa los textos en la vista previa.');
+          pintarVista();
+        } catch (e) { btn.disabled = false; msg.className = 'pc-ia-msg alert warn'; msg.textContent = e.message || 'No se pudo redactar.'; }
+      };
+      if ((st.avisosIA || []).length) { msg.className = 'pc-ia-msg alert warn'; msg.textContent = 'Revisa antes de enviar: ' + st.avisosIA.join(' · '); }
+      var abierto = !!(b.meta || b.notas || b.destacar || b.evitar);
+      return el('details', { class: 'pc-ia', open: abierto || null }, [
+        el('summary', null, [el('b', { text: 'Redactar con IA (opcional)' }), el('span', { class: 'muted', text: ' · llena el brief y la IA escribe los textos a la medida del cliente' })]),
+        el('p', { class: 'muted', text: 'El brief es interno: el cliente no lo ve. La IA solo reescribe los textos; los puntajes, números y listas salen de los documentos y no cambian. Después puedes editar todo.' }),
+        campo('Meta del cliente', 'meta', 2, 'Ej.: comprar casa en 6 meses, sacar un carro, aprobar una tarjeta'),
+        campo('Notas tuyas', 'notas', 3, 'Lo que hablaron, sus preocupaciones, si ya tiene quién lo agregue como usuario autorizado…'),
+        campo('Qué destacar', 'destacar', 2, 'Ej.: que ya no tiene colecciones, lo rápido que subió'),
+        campo('Qué evitar', 'evitar', 2, 'Ej.: no mencionar la deuda médica'),
+        el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, [btn, deshacer]),
+        msg
+      ]);
+    }
+    var CAMPOS_E = { intro: 'Introducción de la estrategia: resume su situación y presenta los 3 pilares (Usuario Autorizado, CreditStrong Plan Installment y Experian Boost) sin consultas duras, en 30 a 90 días',
+      situacion: 'Explicación breve de su situación crediticia actual', oportunidad: 'Oportunidad de reconstrucción: cómo los 3 pilares construyen su historial',
+      au_texto: 'Por qué y cómo entrar como Usuario Autorizado, adaptado a su perfil', au_beneficio: 'Beneficio directo del Usuario Autorizado para el cliente',
+      cs_porque: 'Por qué el Plan Installment de CreditStrong le conviene (24 a 36 meses, reporta a los 3 burós, sin hard pull)',
+      tarjeta: 'Cómo manejar la tarjeta que ya tiene (conserva las cifras exactas de límite, balance y metas de uso)',
+      resumen: 'Resumen estratégico final, en una sola cita', cierre: 'Frase de cierre motivadora, una línea' };
+    function pedidoIA() {
+      var d = calc.datos, e = d.estrategia, campos = {}, actuales = {};
+      if (d.mensaje == null) d.mensaje = textoIntro(calc.tipo, d, cli);
+      function add(clave, actual, que, persona) { if (actual == null || actual === '') return; campos[clave] = { actual: String(actual), que: que, persona: persona }; actuales[clave] = String(actual); }
+      add('mensaje', d.mensaje, 'Mensaje de bienvenida arriba de la página, dirigido al cliente', 'tu');
+      if (calc.tipo === 'ronda') { if (d.siguiente == null) d.siguiente = textoSiguiente(d); add('siguiente', d.siguiente, 'Lo que sigue en la próxima ronda', 'tu'); }
+      else add('plan_texto', d.plan_texto, 'Plan de trabajo: una línea por paso con el formato «Título: texto»; conserva los mismos pasos y la misma cantidad de líneas', 'tu');
+      if (e && e.v) Object.keys(CAMPOS_E).forEach(function (c) { add('e_' + c, e[c], CAMPOS_E[c], 'usted'); });
+      return { actuales: actuales, cuerpo: { tipo: calc.tipo === 'ronda' ? ('Actualización de la ronda ' + st.ronda + (e ? ' + estrategia de tradelines' : '')) : 'Análisis inicial', hechos: hechosIA(), brief: st.brief, campos: campos } };
+    }
+    function aplicar(textos) {
+      var d = calc.datos;
+      Object.keys(textos).forEach(function (c) {
+        if (c.indexOf('e_') === 0) { if (d.estrategia) d.estrategia[c.slice(2)] = textos[c]; }
+        else d[c] = textos[c];
+      });
+    }
+    function hechosIA() {
+      var d = calc.datos, L = [], bt = function (bs) { return (bs || []).map(function (b) { return BN[b]; }).join(', '); };
+      var pts = function (p) { return BUROS.filter(function (b) { return p && p[b]; }).map(function (b) { return BN[b] + ' ' + p[b]; }).join(', '); };
+      L.push('Cliente: ' + (nomCli || 'el cliente') + ' (nombre de pila: ' + String(nomCli || '').split(' ')[0] + ').');
+      if (calc.tipo === 'ronda') {
+        var n = d.numeros || {};
+        L.push('Ronda ' + st.ronda + '. Puntajes antes: ' + pts(d.antes.puntajes) + '. Puntajes ahora: ' + pts(d.despues.puntajes) + '.');
+        L.push('Registros eliminados: ' + n.eliminados + '. Cuentas negativas (por buró): ' + (n.negativas_antes != null ? n.negativas_antes + ' → ' : '') + n.negativas_despues + '. Consultas: ' + (n.consultas_antes != null ? n.consultas_antes + ' → ' : '') + n.consultas_despues + '.' + (n.puntos != null ? ' Puntos subidos en total (sumando los 3 burós): ' + n.puntos + '.' : '') + (n.deuda_eliminada ? ' Deuda negativa eliminada: $' + Math.round(n.deuda_eliminada).toLocaleString('en-US') + '.' : ''));
+        if (d.eliminadas.length) L.push('Cuentas eliminadas: ' + d.eliminadas.map(function (c) { return c.cuenta + ' (' + bt(c.buros) + ')'; }).join('; ') + '.');
+        if (d.corregidas.length) L.push('Cuentas que ahora salen al día: ' + d.corregidas.map(function (c) { return c.cuenta; }).join('; ') + '.');
+        if (d.consultas_eliminadas.length) L.push('Consultas eliminadas: ' + d.consultas_eliminadas.length + ' (' + d.consultas_eliminadas.map(function (c) { return c.empresa; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + ').');
+        if (d.personal_corregido.length) L.push('Datos personales corregidos: ' + d.personal_corregido.length + '.');
+        if ((d.pendientes || []).length) L.push('Cuentas negativas que siguen en disputa: ' + d.pendientes.map(function (c) { return c.cuenta; }).join('; ') + '.'); else L.push('Ya no quedan cuentas negativas en el reporte.');
+        var ep = d.errores_pendientes || {}; var ne = (ep.nombres || []).length, de = (ep.direcciones || []).length;
+        if (ne || de) L.push('Errores que siguen: ' + ne + ' de nombre y ' + de + ' de dirección.');
+      } else {
+        var t = d.totales || {};
+        L.push('Reporte del ' + A.fecha(d.fecha_reporte || A.hoyISO()) + '. Puntajes: ' + pts(d.puntajes) + '.');
+        L.push('Cuentas negativas: ' + t.negativas + ' (balances negativos $' + Math.round(t.balance || 0).toLocaleString('en-US') + '). Consultas: ' + t.consultas + '. Errores de nombre y dirección: ' + t.errores + '.');
+        if (d.negativas.length) L.push('Negativas: ' + d.negativas.map(function (c) { return c.cuenta + (c.acreedor_original ? ' (de ' + c.acreedor_original + ')' : '') + ' en ' + bt(c.buros); }).join('; ') + '.');
+        var p = d.positivo || {};
+        if (p.abiertas != null) L.push('Lo positivo: ' + (p.cuentas_al_dia || 0) + ' cuentas al día, ' + (p.abiertas || 0) + ' abiertas' + (p.anios ? ', historial de ' + p.anios + ' años' : '') + (p.utilizacion != null ? ', uso de tarjetas ' + p.utilizacion + '%' : '') + '.');
+      }
+      var e = d.estrategia;
+      if (e && e.v) {
+        L.push('Estrategia: cuentas en disputa: ' + ((e.cuentas || []).length ? e.cuentas.map(function (c) { return c.cuenta + ' (' + c.estado + ')'; }).join('; ') : 'ninguna') + '. Cuentas activas: ' + e.activas + '. Pronóstico: ' + e.pronostico + '.');
+        if (e.tarjeta) L.push('Su tarjeta: ' + e.tarjeta);
+      }
+      return L.join('\n');
     }
     function numero(v, t) { return el('div', null, [el('b', { text: String(v) }), el('span', { text: t })]); }
     function texto(label, obj, k, filas) {
@@ -326,7 +422,7 @@
           await sb.from('ajustes').update({ valor: Object.assign({}, negocio, { link_creditstrong: linkCS }) }).eq('clave', 'negocio');
         }
         if (calc.edicion) {
-          var up0 = await sb.from('paginas_credito').update({ datos: d, ronda: calc.tipo === 'ronda' ? st.ronda : null }).eq('id', pagina.id).select('id,token,tipo,ronda').single();
+          var up0 = await sb.from('paginas_credito').update({ datos: d, brief: st.brief, ronda: calc.tipo === 'ronda' ? st.ronda : null }).eq('id', pagina.id).select('id,token,tipo,ronda').single();
           if (up0.error) throw new Error('No se pudieron guardar los cambios.');
           cerrar(); recargar(); A.toast('Página actualizada. El enlace es el mismo.', 'ok');
           crear.disabled = false; return;
@@ -346,7 +442,7 @@
             if (!up.error) await sb.from('documentos').insert({ cliente_id: k.cliente_id, caso_id: k.id, nombre: (x.tipo === 'crc' ? 'Resultados ronda ' + st.ronda + ' (Credit Repair Cloud)' : 'Análisis anterior') + '.pdf', path: ruta, tipo: 'application/pdf', tamano: x.archivo.size });
           }
         }
-        var ins = await sb.from('paginas_credito').insert({ cliente_id: k.cliente_id, caso_id: k.id, tipo: calc.tipo, ronda: calc.tipo === 'ronda' ? st.ronda : null, datos: d }).select('id,token,tipo,ronda').single();
+        var ins = await sb.from('paginas_credito').insert({ cliente_id: k.cliente_id, caso_id: k.id, tipo: calc.tipo, ronda: calc.tipo === 'ronda' ? st.ronda : null, datos: d, brief: st.brief }).select('id,token,tipo,ronda').single();
         if (ins.error) throw new Error('No se pudo crear la página.');
         cerrar(); recargar();
         enviar(k, ins.data);

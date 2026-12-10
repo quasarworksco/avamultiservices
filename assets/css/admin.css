@@ -2613,3 +2613,13 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .pc-orden-i { display: grid; grid-template-columns: 120px 1fr 2fr; gap: 6px; }
 .pc-orden-i .input { width: 100%; min-width: 0; }
 @media (max-width: 640px) { .pc-orden-i { grid-template-columns: 1fr; } }
+/* Redactar con IA en el generador de páginas de crédito */
+.pc-ia { margin: 4px 0 16px; padding: 12px 14px; border-radius: 14px; border: 1px dashed var(--accent, #736251); background: var(--accent-50, #f6f2ee); }
+.pc-ia summary { cursor: pointer; list-style: none; }
+.pc-ia summary::-webkit-details-marker { display: none; }
+.pc-ia summary::before { content: "＋ "; color: var(--accent, #736251); font-weight: 700; }
+.pc-ia[open] summary::before { content: "－ "; }
+.pc-ia > p { margin: 10px 0; font-size: 13px; }
+.pc-ia .fi-campo { margin-bottom: 8px; }
+.pc-ia-msg:empty { display: none; }
+.pc-ia-msg { margin-top: 10px; font-size: 13px; }
