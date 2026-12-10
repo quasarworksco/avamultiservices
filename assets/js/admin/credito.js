@@ -90,6 +90,7 @@
       ]));
       if (A.seccionCotizacion) caja.appendChild(await A.seccionCotizacion(k, rep, recargar));
     }
+    if (A.seccionPaginasCredito) caja.appendChild(await A.seccionPaginasCredito(k, recargar));
     if (!CARTAS_ACTIVAS) {
       // Quejas del CFPB por ronda, con las rondas de las disputas registradas
       if (A.filaCFPB) {
@@ -152,6 +153,24 @@
       r = await window.AVA_REPORTE.extraer(lib, new Uint8Array(await archivo.arrayBuffer()));
     } catch (e) { A.toast('No se pudo leer el PDF: ' + (e.message || e), 'error'); return; }
     if (!r.valido) { noLeido(r.motivo); return; }
+    var ins = await guardarReporte(k, archivo, r);
+    if (ins.error) { A.toast('No se pudo guardar el reporte.', 'error'); return; }
+    var neg = r.cuentas.filter(function (c) { return c.negativa; }).length;
+    A.toast('Reporte importado: ' + neg + ' cuentas negativas y ' + r.consultas.length + ' consultas.', 'ok');
+    recargar();
+    if (!CARTAS_ACTIVAS) return;
+    var cartas = await sb.from('cartas_disputa').select('id,ronda,estado').eq('caso_id', k.id);
+    preparar(k, ins.data, cartas.data || [], recargar);
+  }
+  // Lee un PDF y dice si es el reporte 3B de SmartCredit ({valido, motivo, ...datos})
+  A.leerReporteCredito = async function (archivo) {
+    var lib = await pdfjs();
+    return window.AVA_REPORTE.extraer(lib, new Uint8Array(await archivo.arrayBuffer()));
+  };
+  A.pdfjsCredito = pdfjs;
+  A.reporteNoLeido = noLeido;
+  // Guarda el reporte leído: PDF en documentos, datos en reportes_credito y puntajes en la gráfica del caso
+  async function guardarReporte(k, archivo, r) {
     // El PDF también queda en los documentos del cliente
     var docId = null;
     if (A.puede('documentos')) {
@@ -164,7 +183,7 @@
     }
     var ins = await sb.from('reportes_credito').insert({ cliente_id: k.cliente_id, caso_id: k.id, fecha_reporte: r.fecha || null, puntajes: r.puntajes, personal: r.personal, resumen: r.resumen, cuentas: r.cuentas, consultas: r.consultas, contactos: r.contactos, documento_id: docId })
       .select('id,created_at,fecha_reporte,puntajes,resumen,cuentas,consultas,personal').single();
-    if (ins.error) { A.toast('No se pudo guardar el reporte.', 'error'); return; }
+    if (ins.error) return ins;
     // Los puntajes entran solos a la gráfica del caso
     var p = r.puntajes;
     if (p.equifax || p.experian || p.transunion) {
@@ -172,13 +191,9 @@
       var ya = await sb.from('puntajes').select('id').eq('caso_id', k.id).eq('fecha', fecha).limit(1);
       if (!(ya.data || []).length) await sb.from('puntajes').insert({ caso_id: k.id, fecha: fecha, equifax: p.equifax || null, experian: p.experian || null, transunion: p.transunion || null, nota: 'SmartCredit' });
     }
-    var neg = r.cuentas.filter(function (c) { return c.negativa; }).length;
-    A.toast('Reporte importado: ' + neg + ' cuentas negativas y ' + r.consultas.length + ' consultas.', 'ok');
-    recargar();
-    if (!CARTAS_ACTIVAS) return;
-    var cartas = await sb.from('cartas_disputa').select('id,ronda,estado').eq('caso_id', k.id);
-    preparar(k, ins.data, cartas.data || [], recargar);
+    return ins;
   }
+  A.guardarReporteCredito = guardarReporte;
 
   /* ---------- Elegir qué disputar ---------- */
   async function preparar(k, rep, cartas, recargar) {

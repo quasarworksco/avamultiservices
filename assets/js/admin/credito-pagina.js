@@ -1,0 +1,333 @@
+/* Panel CRM — Generador de páginas de crédito para el cliente.
+   Se suben los PDF del cliente (reporte 3B de SmartCredit, resultados de la ronda de Credit Repair Cloud y el
+   análisis anterior) y se arma una página con el diseño de AVA y su enlace privado para mandarla por WhatsApp.
+   Todo queda en el historial del caso: cada reporte, cada documento y cada página que se le envió. */
+(function () {
+  'use strict';
+  var A = window.AVA, el = A.el, sb = A.sb;
+  var BUROS = ['transunion', 'experian', 'equifax'];
+  var BN = { transunion: 'TransUnion', experian: 'Experian', equifax: 'Equifax' };
+  var SITIO = /avamultiservices\.com$/.test(location.hostname) ? location.origin : 'https://avamultiservices.com';
+  var TIPO = { analisis: 'Análisis inicial', ronda: 'Actualización de la ronda' };
+  function urlPagina(p) { return SITIO + '/credito/?t=' + p.token; }
+  function burosTxt(bs) { return (bs || []).map(function (b) { return BN[b] || b; }).join(', '); }
+  function rondaDelCaso(k) { var m = String(k.etapa || '').match(/Ronda\s+(\d+)/i); return m ? Number(m[1]) : 1; }
+
+  /* ---------- Sección en el caso de crédito: historial de páginas y reportes ---------- */
+  A.seccionPaginasCredito = async function (k, recargar) {
+    var res = await Promise.all([
+      sb.from('paginas_credito').select('id,token,tipo,ronda,estado,created_at,vistas,vista_at').eq('cliente_id', k.cliente_id).order('created_at', { ascending: false }).limit(20),
+      sb.from('reportes_credito').select('id,created_at,fecha_reporte,puntajes,cuentas,consultas').eq('caso_id', k.id).order('fecha_reporte', { ascending: true, nullsFirst: true }).order('created_at')
+    ]);
+    var paginas = (res[0].data || []).filter(function (p) { return p.estado === 'activa'; }), reportes = res[1].data || [];
+    var caja = el('div', { class: 'cot-box pc-box' }, [el('div', { class: 'cot-h' }, [el('div', null, [el('b', { text: 'Páginas para el cliente' }),
+      el('div', { class: 'muted', text: 'Sube sus PDF y el CRM arma su página (análisis inicial o resultados de la ronda) con el diseño de AVA. Solo le mandas el enlace por WhatsApp.' })]),
+      el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { generador(k, reportes, recargar); } }, [A.icon('i-upload', 'icon-sm'), el('span', { text: 'Generar página' })])])]);
+    paginas.forEach(function (p) {
+      caja.appendChild(el('div', { class: 'cot-i' }, [
+        el('div', null, [el('b', { text: (p.tipo === 'ronda' ? 'Resultados de la ronda ' + (p.ronda || '') : 'Análisis inicial') + ' · ' + A.fecha(p.created_at.slice(0, 10)) }),
+          el('div', { class: 'cot-vista' + (p.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'), el('span', { text: p.vistas ? 'La abrió ' + (p.vistas === 1 ? '1 vez' : p.vistas + ' veces') + ' · primera vez ' + A.hace(p.vista_at) : 'Aún no la abre' })])]),
+        el('div', { class: 'disp-act' }, [
+          el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
+          el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar(k, p); } }),
+          el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
+            if (!confirm('¿Anular esta página? El enlace dejará de funcionar.')) return;
+            var u = await sb.from('paginas_credito').update({ estado: 'anulada' }).eq('id', p.id);
+            if (u.error) { A.toast('No se pudo anular.', 'error'); return; }
+            recargar();
+          } })
+        ])
+      ]));
+    });
+    if (reportes.length) {
+      var det = el('details', { class: 'pc-hist' }, [el('summary', { text: 'Historial de reportes (' + reportes.length + ')' })]);
+      reportes.slice().reverse().forEach(function (r, i) {
+        var neg = (r.cuentas || []).filter(function (c) { return c.negativa; }).length;
+        det.appendChild(el('div', { class: 'pc-rep' }, [el('b', { text: A.fecha(r.fecha_reporte || r.created_at.slice(0, 10)) + (i === reportes.length - 1 ? ' · primer reporte' : i === 0 ? ' · el más reciente' : '') }),
+          el('span', { class: 'muted', text: BUROS.map(function (b) { return BN[b].slice(0, 2).toUpperCase() + ' ' + ((r.puntajes || {})[b] || '—'); }).join(' · ') + ' · ' + neg + ' negativas · ' + (r.consultas || []).length + ' consultas' })]));
+      });
+      caja.appendChild(det);
+    }
+    return caja;
+  };
+
+  /* ---------- Leer los PDF ---------- */
+  async function textoPDF(archivo) {
+    var lib = await A.pdfjsCredito();
+    var doc = await lib.getDocument({ data: new Uint8Array(await archivo.arrayBuffer()) }).promise;
+    var paginas = [];
+    for (var i = 1; i <= doc.numPages; i++) {
+      var pg = await doc.getPage(i), tc = await pg.getTextContent();
+      paginas.push(tc.items.filter(function (it) { return it.str && it.str.trim(); }).map(function (it) { return { s: it.str.normalize('NFKC'), x: it.transform[4], y: it.transform[5], w: it.width, lig: false }; }));
+    }
+    return paginas;
+  }
+  // Reconoce cada PDF: reporte 3B, resultados de Credit Repair Cloud o el análisis anterior
+  async function reconocer(archivo) {
+    var r = await A.leerReporteCredito(archivo);
+    if (r.valido) return { tipo: 'reporte', archivo: archivo, datos: r };
+    var L = window.AVA_REPORTE.lineas(await textoPDF(archivo));
+    var texto = L.map(function (l) { return l.texto; }).join(' ');
+    if (texto.replace(/\s|\|/g, '').length < 100) return { tipo: 'imagen', archivo: archivo };
+    if (/reimport|credit\s*repair\s*cloud|creditrepaircloud/i.test(texto)) return { tipo: 'crc', archivo: archivo, datos: window.AVA_CREDITO.leerCRC(L) };
+    var an = window.AVA_CREDITO.leerAnalisis(L);
+    return { tipo: 'analisis', archivo: archivo, datos: an };
+  }
+  var NOMBRE_DOC = { reporte: 'Reporte 3B de SmartCredit', crc: 'Resultados de la ronda (Credit Repair Cloud)', analisis: 'Análisis anterior', imagen: 'PDF sin texto (imagen o escaneo)' };
+
+  /* ---------- Generador ---------- */
+  async function generador(k, reportes, recargar) {
+    var cli = (await sb.from('clientes').select('nombre,apellidos,telefono').eq('id', k.cliente_id).single()).data || {};
+    var docs = [], st = { tipo: null, ronda: rondaDelCaso(k), antesId: '', quitar: {} };
+    var cuerpo = el('div', { class: 'pc-gen' });
+    var archivo = el('input', { type: 'file', accept: 'application/pdf', multiple: true, hidden: true });
+    archivo.addEventListener('change', function () { var fs = Array.prototype.slice.call(archivo.files); archivo.value = ''; agregar(fs); });
+    var zona = el('div', { class: 'pc-zona', tabindex: '0', role: 'button', onclick: function () { archivo.click(); } }, [A.icon('i-upload'),
+      el('b', { text: 'Arrastra aquí los PDF del cliente o toca para elegirlos' }),
+      el('span', { class: 'muted', text: 'Reporte 3B de SmartCredit · Resultados de la ronda (Reimport Summary de Credit Repair Cloud) · Análisis anterior' })]);
+    zona.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); archivo.click(); } });
+    zona.addEventListener('dragover', function (e) { e.preventDefault(); zona.classList.add('on'); });
+    zona.addEventListener('dragleave', function () { zona.classList.remove('on'); });
+    zona.addEventListener('drop', function (e) { e.preventDefault(); zona.classList.remove('on'); agregar(Array.prototype.slice.call(e.dataTransfer.files).filter(function (f) { return /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name); })); });
+    var lista = el('div', { class: 'pc-docs' });
+    var vista = el('div', { class: 'pc-vista' });
+    cuerpo.appendChild(zona); cuerpo.appendChild(archivo); cuerpo.appendChild(lista); cuerpo.appendChild(vista);
+
+    var aviso = el('div', { class: 'msg', hidden: true });
+    var crear = el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: publicar }, [A.icon('i-send', 'icon-sm'), el('span', { text: 'Crear página y enlace' })]);
+    var bg = el('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Generar página de crédito' }, [el('div', { class: 'modal-card cr-card' }, [
+      el('div', { class: 'modal-head' }, [el('h2', { text: 'Página de crédito · ' + [cli.nombre, cli.apellidos].filter(Boolean).join(' ') }), el('button', { class: 'x', type: 'button', 'aria-label': 'Cerrar', onclick: cerrar }, [A.icon('i-x', 'icon-sm')])]),
+      el('div', { class: 'modal-body' }, [cuerpo]),
+      el('div', { class: 'cr-pie' }, [aviso, el('div', { class: 'cr-pie-a' }, [el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Cancelar', onclick: cerrar }), crear])])
+    ])]);
+    function cerrar() { bg.remove(); document.removeEventListener('keydown', esc); }
+    function esc(e) { if (e.key === 'Escape') cerrar(); }
+    document.addEventListener('keydown', esc);
+    document.body.appendChild(bg);
+
+    async function agregar(fs) {
+      for (var i = 0; i < fs.length; i++) {
+        var f = fs[i];
+        if (f.size > 20 * 1024 * 1024) { A.toast(f.name + ' supera 20 MB.', 'error'); continue; }
+        var d = { tipo: 'leyendo', archivo: f };
+        docs.push(d); pintarDocs();
+        try { Object.assign(d, await reconocer(f)); } catch (e) { d.tipo = 'error'; d.error = e.message || String(e); }
+        pintarDocs(); calcular();
+      }
+    }
+    function pintarDocs() {
+      lista.innerHTML = '';
+      docs.forEach(function (d, i) {
+        var info = d.tipo === 'reporte' ? 'Reporte del ' + A.fecha(d.datos.fecha || A.hoyISO()) + ' · ' + BUROS.map(function (b) { return BN[b] + ' ' + (d.datos.puntajes[b] || '—'); }).join(' · ')
+          : d.tipo === 'crc' ? (d.datos.eliminadas.length + d.datos.consultas.length ? (d.datos.eliminadas.length + ' cuentas y ' + d.datos.consultas.length + ' consultas marcadas como eliminadas') : 'No encontré eliminaciones en este resumen: revisa abajo y agrégalas a mano si hace falta')
+          : d.tipo === 'analisis' ? (d.datos.valido ? 'Puntajes de entonces: ' + BUROS.map(function (b) { return BN[b] + ' ' + (d.datos.puntajes[b] || '—'); }).join(' · ') : 'No encontré los puntajes: escríbelos abajo')
+          : d.tipo === 'leyendo' ? 'Leyendo…' : d.tipo === 'imagen' ? 'No se puede leer: guárdalo como PDF con texto (Imprimir → Guardar como PDF)' : 'No se pudo leer: ' + (d.error || '');
+        lista.appendChild(el('div', { class: 'pc-doc' + (d.tipo === 'imagen' || d.tipo === 'error' ? ' mal' : '') }, [A.icon(d.tipo === 'leyendo' ? 'i-clock' : 'i-file', 'icon-sm'),
+          el('div', null, [el('b', { text: NOMBRE_DOC[d.tipo] || d.archivo.name }), el('div', { class: 'muted', text: d.archivo.name + ' · ' + info })]),
+          el('button', { class: 'link-btn danger', type: 'button', text: 'Quitar', onclick: function () { docs.splice(i, 1); pintarDocs(); calcular(); } })]));
+      });
+    }
+
+    // Arma los datos de la página con lo subido y el historial del cliente
+    var calc = null;
+    function fuentes() {
+      var subidos = docs.filter(function (d) { return d.tipo === 'reporte'; }).map(function (d) { return Object.assign({}, d.datos, { fecha_reporte: d.datos.fecha || null, _doc: d }); })
+        .sort(function (a, b) { return String(a.fecha_reporte || '').localeCompare(String(b.fecha_reporte || '')); });
+      var guardados = reportes.slice();
+      var nuevo = subidos[subidos.length - 1] || guardados[guardados.length - 1] || null;
+      var previos = guardados.filter(function (r) { return !nuevo || (r !== nuevo && (!nuevo.fecha_reporte || !r.fecha_reporte || r.fecha_reporte < nuevo.fecha_reporte)); });
+      if (subidos.length > 1) previos = previos.concat(subidos.slice(0, -1));
+      previos.sort(function (a, b) { return String(a.fecha_reporte || '').localeCompare(String(b.fecha_reporte || '')); });
+      var crc = docs.filter(function (d) { return d.tipo === 'crc'; }).map(function (d) { return d.datos; })[0] || null;
+      var an = docs.filter(function (d) { return d.tipo === 'analisis'; }).map(function (d) { return d.datos; })[0] || null;
+      return { nuevo: nuevo, previos: previos, crc: crc, an: an, subidos: subidos };
+    }
+    function calcular() {
+      var F = fuentes();
+      vista.innerHTML = '';
+      if (!F.nuevo) {
+        vista.appendChild(el('p', { class: 'muted pc-nada', text: docs.length ? 'Falta el reporte 3B de SmartCredit: es la base de la página.' : 'Este cliente aún no tiene reportes guardados. Sube su reporte 3B para empezar.' }));
+        calc = null; return;
+      }
+      var hayAntes = F.previos.length || F.crc || F.an;
+      var tipo = st.tipo || (hayAntes ? 'ronda' : 'analisis');
+      // Reporte «antes»: el elegido, o el último anterior al nuevo
+      var antes = null;
+      if (tipo === 'ronda') {
+        antes = F.previos.filter(function (r, i) { return st.antesId ? String(i) === st.antesId : false; })[0] || F.previos[F.previos.length - 1] || null;
+        if (!antes && F.an && F.an.valido) antes = { puntajes: F.an.puntajes, fecha_reporte: F.an.fecha };
+      }
+      var inicial = F.previos[0] && F.previos[0] !== antes ? F.previos[0] : null;
+      var datos = tipo === 'ronda' ? window.AVA_CREDITO.ronda(antes, F.nuevo, F.crc, inicial) : window.AVA_CREDITO.analisis(F.nuevo);
+      if (tipo === 'ronda' && !antes && F.an && F.an.valido) datos.antes.puntajes = F.an.puntajes;
+      calc = { tipo: tipo, datos: datos, F: F };
+      pintarVista();
+    }
+
+    function pintarVista() {
+      var F = calc.F, d = calc.datos;
+      vista.innerHTML = '';
+      var tipoSel = el('select', { class: 'input sm' }, [el('option', { value: 'analisis', text: TIPO.analisis }), el('option', { value: 'ronda', text: TIPO.ronda })]);
+      tipoSel.value = calc.tipo;
+      tipoSel.addEventListener('change', function () { st.tipo = tipoSel.value; calcular(); });
+      var fila = [el('label', { class: 'fi-campo' }, [el('span', { text: 'Página' }), tipoSel])];
+      if (calc.tipo === 'ronda') {
+        var rn = el('input', { class: 'input sm', type: 'number', min: '1', max: '12', style: 'max-width:90px' }); rn.value = st.ronda;
+        rn.addEventListener('input', function () { st.ronda = Math.max(1, Math.min(12, Number(rn.value) || 1)); });
+        fila.push(el('label', { class: 'fi-campo' }, [el('span', { text: 'Ronda' }), rn]));
+        if (F.previos.length) {
+          var an = el('select', { class: 'input sm' }, F.previos.map(function (r, i) { return el('option', { value: String(i), text: 'Reporte del ' + A.fecha(r.fecha_reporte || (r.created_at || '').slice(0, 10) || A.hoyISO()) }); }));
+          an.value = st.antesId || String(F.previos.length - 1);
+          an.addEventListener('change', function () { st.antesId = an.value; calcular(); });
+          fila.push(el('label', { class: 'fi-campo' }, [el('span', { text: 'Comparar contra' }), an]));
+        }
+      }
+      vista.appendChild(el('div', { class: 'pc-fila' }, fila));
+
+      // Puntajes (se pueden corregir a mano)
+      function puntos(obj, titulo) {
+        return el('div', { class: 'pc-pts' }, [el('small', { class: 'muted', text: titulo })].concat(BUROS.map(function (b) {
+          var i = el('input', { class: 'input sm', type: 'number', min: '300', max: '850', placeholder: '—', 'aria-label': titulo + ' ' + BN[b] }); i.value = obj[b] || '';
+          i.addEventListener('input', function () { var v = Number(i.value); if (v >= 300 && v <= 850) obj[b] = v; else delete obj[b]; });
+          return el('label', null, [el('span', { text: BN[b] }), i]);
+        })));
+      }
+      if (calc.tipo === 'ronda') {
+        vista.appendChild(el('div', { class: 'pc-pts2' }, [puntos(d.antes.puntajes, 'Puntajes antes'), puntos(d.despues.puntajes, 'Puntajes ahora')]));
+        if (!F.previos.length && !(F.an && F.an.valido)) vista.appendChild(el('p', { class: 'muted', text: 'No hay un reporte anterior para comparar: escribe los puntajes de antes o sube el análisis anterior.' }));
+        var n = d.numeros;
+        vista.appendChild(el('div', { class: 'pc-num' }, [
+          numero(n.eliminados, 'registros eliminados'),
+          numero((n.negativas_antes != null ? n.negativas_antes + ' → ' : '') + n.negativas_despues, 'cuentas negativas (por buró)'),
+          numero((n.consultas_antes != null ? n.consultas_antes + ' → ' : '') + n.consultas_despues, 'consultas'),
+          n.puntos != null ? numero((n.puntos > 0 ? '+' : '') + n.puntos, 'puntos en total') : null
+        ]));
+        vista.appendChild(listaEditable('Cuentas eliminadas', d.eliminadas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'eliminadas'));
+        if (d.corregidas.length) vista.appendChild(listaEditable('Cuentas que ya salen al día', d.corregidas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'corregidas'));
+        vista.appendChild(listaEditable('Consultas eliminadas', d.consultas_eliminadas, function (x) { return x.empresa + (x.fecha ? ' · ' + A.fecha(x.fecha) : '') + ' · ' + burosTxt([x.buro]); }, 'consultas_eliminadas'));
+        if (d.personal_corregido.length) vista.appendChild(listaEditable('Datos personales corregidos', d.personal_corregido, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, 'personal_corregido'));
+        vista.appendChild(agregarEliminado(d));
+        d.siguiente = d.siguiente != null ? d.siguiente : textoSiguiente(d);
+        vista.appendChild(texto('Lo que sigue (lo ve el cliente)', d, 'siguiente', 4));
+      } else {
+        vista.appendChild(puntos(d.puntajes, 'Puntajes del reporte del ' + A.fecha(d.fecha_reporte || A.hoyISO())));
+        vista.appendChild(el('div', { class: 'pc-num' }, [numero(d.totales.negativas, 'cuentas negativas'), numero(A.dinero(d.totales.balance), 'en balances negativos'), numero(d.totales.consultas, 'consultas'), numero(d.totales.errores, 'errores de nombre y dirección')]));
+        vista.appendChild(listaEditable('Cuentas negativas', d.negativas, function (x) { return x.cuenta + (x.acreedor_original ? ' (de ' + x.acreedor_original + ')' : '') + ' · ' + A.dinero(x.balance) + ' · ' + burosTxt(x.buros); }, 'negativas'));
+        vista.appendChild(listaEditable('Consultas', d.consultas, function (x) { return x.empresa + (x.fecha ? ' · ' + A.fecha(x.fecha) : '') + ' · ' + burosTxt([x.buro]); }, 'consultas'));
+        vista.appendChild(listaEditable('Nombres que no coinciden', d.errores.nombres, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'nombres'));
+        vista.appendChild(listaEditable('Direcciones que no coinciden', d.errores.direcciones, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'direcciones'));
+        d.plan_texto = d.plan_texto != null ? d.plan_texto : d.plan.map(function (p) { return p.titulo + ': ' + p.texto; }).join('\n');
+        vista.appendChild(texto('Plan de trabajo (un paso por línea: «Título: texto»)', d, 'plan_texto', 6));
+      }
+      d.mensaje = d.mensaje != null ? d.mensaje : textoIntro(calc.tipo, d, cli);
+      vista.appendChild(texto('Mensaje de bienvenida (arriba de la página)', d, 'mensaje', 3));
+    }
+    function numero(v, t) { return el('div', null, [el('b', { text: String(v) }), el('span', { text: t })]); }
+    function texto(label, obj, k, filas) {
+      var t = el('textarea', { class: 'input', rows: filas, maxlength: 3000 }); t.value = obj[k] || '';
+      t.addEventListener('input', function () { obj[k] = t.value; });
+      return el('label', { class: 'fi-campo pc-tx' }, [el('span', { text: label }), t]);
+    }
+    function listaEditable(titulo, arr, fmt, _k, padre, clave) {
+      var box = el('div', { class: 'pc-lista' }, [el('b', { text: titulo + ' (' + arr.length + ')' })]);
+      if (!arr.length) box.appendChild(el('div', { class: 'muted', text: 'Ninguna' }));
+      arr.forEach(function (x, i) {
+        box.appendChild(el('div', { class: 'pc-it' }, [el('span', { text: fmt(x) }), el('button', { class: 'link-btn danger', type: 'button', text: 'Quitar', title: 'No mostrar en la página', onclick: function () { arr.splice(i, 1); recontar(); pintarVista(); } })]));
+      });
+      return box;
+    }
+    function recontar() {
+      var d = calc.datos;
+      if (calc.tipo === 'ronda') {
+        var regs = function (l) { return l.reduce(function (a, c) { return a + c.buros.length; }, 0); };
+        d.numeros.eliminados = regs(d.eliminadas) + d.consultas_eliminadas.length + regs(d.personal_corregido);
+      } else {
+        d.totales = { negativas: d.negativas.length, balance: d.negativas.reduce(function (a, c) { return a + c.balance; }, 0), consultas: d.consultas.length, errores: d.errores.nombres.length + d.errores.direcciones.length };
+      }
+    }
+    function agregarEliminado(d) {
+      var nom = el('input', { class: 'input sm', placeholder: 'Cuenta o empresa', maxlength: 120 });
+      var tipo = el('select', { class: 'input sm' }, [el('option', { value: 'cuenta', text: 'Cuenta' }), el('option', { value: 'consulta', text: 'Consulta' })]);
+      var bs = BUROS.map(function (b) { var c = el('input', { type: 'checkbox' }); return { b: b, c: c, l: el('label', { class: 'pc-chk' }, [c, el('span', { text: BN[b] })]) }; });
+      return el('div', { class: 'pc-add' }, [el('b', { text: 'Agregar algo eliminado que no salió' }), el('div', { class: 'pc-fila' }, [tipo, nom].concat(bs.map(function (x) { return x.l; })).concat([
+        el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Agregar', onclick: function () {
+          var n = nom.value.trim(), sel = bs.filter(function (x) { return x.c.checked; }).map(function (x) { return x.b; });
+          if (!n || !sel.length) { A.toast('Escribe el nombre y marca el buró.', 'error'); return; }
+          if (tipo.value === 'cuenta') d.eliminadas.push({ cuenta: n, buros: sel, balance: 0 });
+          else sel.forEach(function (b) { d.consultas_eliminadas.push({ empresa: n, fecha: null, buro: b }); });
+          recontar(); pintarVista();
+        } })]))]);
+    }
+
+    async function publicar() {
+      A.msg(aviso);
+      if (!calc) { A.msg(aviso, 'Sube el reporte 3B de SmartCredit del cliente.'); return; }
+      var d = JSON.parse(JSON.stringify(calc.datos));
+      if (calc.tipo === 'analisis') {
+        d.plan = String(d.plan_texto || '').split('\n').map(function (l) { var m = l.split(/:\s*/); return m.length > 1 ? { titulo: m[0].trim(), texto: m.slice(1).join(': ').trim() } : { titulo: l.trim(), texto: '' }; }).filter(function (p) { return p.titulo; });
+        delete d.plan_texto;
+      } else {
+        if (!BUROS.some(function (b) { return d.antes.puntajes[b]; })) { A.msg(aviso, 'Faltan los puntajes de antes para mostrar cuánto subió.'); return; }
+        // Las cuentas que siguen se muestran sin balance ni número
+        d.pendientes = (d.pendientes || []).map(function (c) { return { cuenta: c.cuenta, buros: c.buros }; });
+        d.consultas_pendientes = (d.consultas_pendientes || []).length;
+      }
+      crear.disabled = true;
+      try {
+        // Los reportes nuevos quedan en el historial del caso; los demás PDF, en sus documentos
+        var F = calc.F;
+        for (var i = 0; i < F.subidos.length; i++) {
+          var r = F.subidos[i];
+          var ya = reportes.some(function (x) { return x.fecha_reporte && x.fecha_reporte === r.fecha_reporte && BUROS.every(function (b) { return (x.puntajes || {})[b] === r.puntajes[b]; }); });
+          if (!ya) { var g = await A.guardarReporteCredito(k, r._doc.archivo, r._doc.datos); if (g.error) throw new Error('No se pudo guardar el reporte.'); }
+        }
+        if (A.puede('documentos')) {
+          for (var j = 0; j < docs.length; j++) {
+            var x = docs[j]; if (x.tipo !== 'crc' && x.tipo !== 'analisis') continue;
+            var ruta = 'clientes/' + k.cliente_id + '/' + Date.now() + '-' + (x.tipo === 'crc' ? 'resultados-ronda' : 'analisis-anterior') + '.pdf';
+            var up = await sb.storage.from('documentos').upload(ruta, x.archivo, { contentType: 'application/pdf', upsert: false });
+            if (!up.error) await sb.from('documentos').insert({ cliente_id: k.cliente_id, caso_id: k.id, nombre: (x.tipo === 'crc' ? 'Resultados ronda ' + st.ronda + ' (Credit Repair Cloud)' : 'Análisis anterior') + '.pdf', path: ruta, tipo: 'application/pdf', tamano: x.archivo.size });
+          }
+        }
+        var ins = await sb.from('paginas_credito').insert({ cliente_id: k.cliente_id, caso_id: k.id, tipo: calc.tipo, ronda: calc.tipo === 'ronda' ? st.ronda : null, datos: d }).select('id,token,tipo,ronda').single();
+        if (ins.error) throw new Error('No se pudo crear la página.');
+        cerrar(); recargar();
+        enviar(k, ins.data);
+      } catch (e) { A.msg(aviso, e.message || String(e)); }
+      crear.disabled = false;
+    }
+  }
+
+  function textoIntro(tipo, d, cli) {
+    var n = String(cli.nombre || '').split(' ')[0];
+    if (tipo === 'ronda') {
+      var p = d.numeros.puntos;
+      return (n ? n + ', ' : '') + 'estos son los resultados de tu ronda. ' + (d.numeros.eliminados ? 'Logramos eliminar ' + d.numeros.eliminados + (d.numeros.eliminados === 1 ? ' registro' : ' registros') + ' de tu reporte' : 'Seguimos trabajando tu reporte') + (p > 0 ? ' y tu puntaje subió ' + p + ' puntos en total.' : '.') + ' Vamos por más.';
+    }
+    return (n ? n + ', ' : '') + 'revisamos tu reporte de los 3 burós. Aquí tienes lo que encontramos y el plan que vamos a seguir para mejorar tu crédito.';
+  }
+  function textoSiguiente(d) {
+    var q = (d.pendientes || []).length;
+    return q ? 'Ya preparamos la siguiente ronda: vamos a seguir con ' + (q === 1 ? 'la cuenta negativa que queda' : 'las ' + q + ' cuentas negativas que quedan') + ' y las consultas que aún aparecen. Cada mes te mostramos tu avance.'
+      : 'Tu reporte ya no muestra cuentas negativas. Ahora nos enfocamos en mantenerlo limpio y en que tu puntaje siga subiendo.';
+  }
+
+  /* ---------- Enviar el enlace ---------- */
+  async function enviar(k, p) {
+    var cli = (await sb.from('clientes').select('nombre,telefono').eq('id', k.cliente_id).single()).data || {};
+    var url = urlPagina(p), n = String(cli.nombre || '').split(' ')[0];
+    var texto = p.tipo === 'ronda'
+      ? 'Hola ' + n + '! Ya tenemos los resultados de tu ronda ' + (p.ronda || '') + ' 🙌🏻\n\nAquí puedes ver lo que se eliminó y cuánto subió tu puntaje: ' + url
+      : 'Hola ' + n + '! Ya revisamos tu reporte de crédito.\n\nAquí tienes tu análisis con lo que encontramos y el plan para mejorar tu crédito: ' + url;
+    var m = A.modal({ titulo: 'Página lista', ok: 'Listo', campos: [], guardar: function () { return true; },
+      extra: el('div', null, [
+        el('p', { class: 'muted', style: 'margin-bottom:10px', text: 'Mándale el enlace al cliente. Aquí verás cuándo la abrió.' }),
+        el('div', { class: 'pc-url', text: url }),
+        el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' }, [
+          cli.telefono ? el('a', { class: 'btn btn-dark btn-sm', href: A.wa(cli.telefono, texto), target: '_blank', rel: 'noopener', onclick: function () { setTimeout(function () { m.cerrar(); }, 300); } }, [A.icon('i-whatsapp', 'icon-sm'), el('span', { text: 'Enviar por WhatsApp' })]) : null,
+          el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Copiar enlace', onclick: function () { navigator.clipboard.writeText(url).then(function () { A.toast('Enlace copiado.'); }); } }),
+          el('a', { class: 'btn btn-ghost btn-sm', href: url + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver como cliente' })
+        ])
+      ]) });
+  }
+})();
