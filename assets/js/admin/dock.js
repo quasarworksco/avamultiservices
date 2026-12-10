@@ -10,7 +10,7 @@
   var PRIM = ['inicio', 'bandeja', 'llamadas', 'solicitudes', 'clientes', 'pipelines', 'agenda', 'tareas', 'cobros'];
   var CORTO = { bandeja: 'Mensajes', tareas: 'Pendientes', solicitudes: 'Solicitudes' };
   var GRUPOS = [
-    { g: 'trabajo', t: 'Trabajo', ic: 'i-grid', r: ['formularios', 'casos', 'documentos'] },
+    { g: 'trabajo', t: 'Trabajo', ic: 'i-grid', r: ['formularios', 'casos', 'paginas-credito', 'documentos'] },
     { g: 'marca', t: 'Marca', ic: 'i-sparkles', r: ['anuncios', 'sitio', 'contenido'] },
     { g: 'ajustes', t: 'Ajustes', ic: 'i-gear', r: ['equipo', 'ajustes'] }
   ];
