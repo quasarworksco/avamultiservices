@@ -9,7 +9,7 @@
     ['WhatsApp Business (API de Meta)', 'Recibir y enviar mensajes dentro del CRM, respuesta fuera de horario y envíos automáticos de la cola.', 'whatsapp', 'i-whatsapp'],
     ['Instagram y Messenger', 'Mensajes directos de Instagram y Facebook en la misma bandeja.', 'meta', 'i-message'],
     ['Meta Ads (formularios de anuncios)', 'Los leads de tus anuncios entran solos a Solicitudes con origen «Meta Ads».', 'meta', 'i-trending'],
-    ['Pagos con tarjeta (Stripe)', 'Enlaces de pago por WhatsApp y botón de pago en el portal. Cada pago entra solo a Cobros con su recibo.', 'pagos', 'i-dollar'],
+    ['Pagos con tarjeta (Square)', 'Enlaces de pago por WhatsApp, botón de pago en las facturas y el portal, y cobro automático mensual. El cliente paga con tarjeta, Apple Pay, Google Pay, Cash App Pay o Afterpay (4 cuotas). Cada pago entra solo a Cobros con su recibo. Reparación de crédito nunca se cobra por aquí.', 'pagos', 'i-dollar'],
     ['Llamadas desde el CRM (Twilio)', 'Marcador en el panel, llamadas entrantes, buzón de voz, grabación y resumen con IA de cada llamada.', 'llamadas', 'i-phone'],
     ['Asistente con IA (Groq)', 'Lee cada mensaje: qué servicio busca, qué tan interesado está y una respuesta sugerida que tú envías.', 'ia', 'i-sparkles'],
     ['QuickBooks Online', 'Los clientes, facturas y pagos del CRM pasan solos a la contabilidad de AVA en QuickBooks.', 'quickbooks', 'i-calculator'],
@@ -19,7 +19,7 @@
     ['Portal del cliente', 'Tus clientes ven su avance, suben documentos y firman.', true, 'i-lock'],
     ['Citas en línea', 'Reservas en avamultiservices.com/citas con recordatorio.', true, 'i-clock']
   ];
-  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe', square: 'Tarjeta (sistema anterior)', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente', google: 'Google', gmail: 'Gmail', bot: 'Asistente virtual de WhatsApp', llamadas: 'Llamadas', formulario: 'Formulario de inicio' };
+  var FUENTES = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram', meta_ads: 'Meta Ads', stripe: 'Stripe (sistema anterior)', square: 'Square', cola: 'Envío automático', quickbooks: 'QuickBooks', asistente: 'Asistente', google: 'Google', gmail: 'Gmail', bot: 'Asistente virtual de WhatsApp', llamadas: 'Llamadas', formulario: 'Formulario de inicio' };
 
   /* ---------- WhatsApp por WAHA: estado del número y QR para vincularlo ---------- */
   var EST_WAHA = { WORKING: ['completado', 'Conectado'], SCAN_QR_CODE: ['pendiente', 'Esperando QR'], STARTING: ['pendiente', 'Iniciando…'],
@@ -363,12 +363,22 @@
         intCard.appendChild(el('div', { class: 'integ' }, [el('span', { class: 'ti-ico' }, [A.icon(x[3], 'icon-sm')]), el('div', null, [el('b', { text: x[0] }), el('span', { class: 'muted', text: detalle })]),
           el('span', { class: 'pill ' + (on ? 'completado' : 'pendiente'), text: on ? 'Activo' : 'Por conectar' })]));
       });
-      // Direcciones para configurar en Meta y Stripe
+      // Direcciones para configurar en Meta y Square
       function copiar(txt) { return el('button', { class: 'mini-btn', type: 'button', text: 'Copiar', onclick: function () { navigator.clipboard.writeText(txt).then(function () { A.toast('Copiado.'); }); } }); }
       intCard.appendChild(el('div', { class: 'field', style: 'margin-top:14px' }, [el('label', { text: 'Webhook para Meta (WhatsApp, Instagram, Messenger y anuncios)' }),
         el('div', { style: 'display:flex;gap:8px;align-items:center' }, [el('code', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px', text: FN + 'meta-webhook' }), copiar(FN + 'meta-webhook')])]));
-      intCard.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [el('label', { text: 'Webhook para Stripe (eventos checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, charge.refunded, invoice.paid, invoice.payment_failed y customer.subscription.deleted)' }),
-        el('div', { style: 'display:flex;gap:8px;align-items:center' }, [el('code', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px', text: FN + 'stripe-webhook' }), copiar(FN + 'stripe-webhook')])]));
+      intCard.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [el('label', { text: 'Webhook para Square (developer.squareup.com → tu app → Webhooks → Subscriptions → Add subscription, en Production). Eventos: payment.created, payment.updated, refund.updated, subscription.created, subscription.updated, invoice.payment_made e invoice.scheduled_charge_failed' }),
+        el('div', { style: 'display:flex;gap:8px;align-items:center' }, [el('code', { style: 'flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px', text: FN + 'square-webhook' }), copiar(FN + 'square-webhook')])]));
+      // Prueba de la conexión con Square: confirma que la clave sirve y en qué sucursal entra el dinero
+      var prueba = el('div', { class: 'muted', style: 'font-size:12.5px;margin-top:6px' });
+      intCard.appendChild(el('div', { style: 'margin-top:10px' }, [el('button', { class: 'mini-btn', type: 'button', text: 'Probar conexión con Square', onclick: async function () {
+        prueba.textContent = 'Probando…';
+        var r = await sb.functions.invoke('square-pago', { body: { tipo: 'probar' } });
+        if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } prueba.textContent = '✕ ' + (e.codigo === 'no_conectado' ? 'Falta guardar el Access Token de Square (abajo, en Claves de integración).' : (e.error || 'No se pudo conectar con Square.')); return; }
+        var d = r.data || {}, suc = (d.sucursales || []).filter(function (l) { return l.id === d.usada; })[0];
+        prueba.textContent = '✓ Square conectado' + (d.pruebas ? ' en MODO DE PRUEBAS (sandbox): usa el Access Token de Production para cobrar de verdad' : ' (producción)') +
+          '. El dinero entra a la sucursal «' + ((suc && suc.nombre) || d.usada) + '».' + (integ.webhook_pagos ? '' : ' Falta la Signature key del webhook para que los pagos se marquen solos.');
+      } }), prueba]));
       // Últimos eventos recibidos
       var ev = await sb.from('integraciones_eventos').select('*').order('created_at', { ascending: false }).limit(8);
       if ((ev.data || []).length) {
@@ -390,8 +400,9 @@
         ['WAHA_API_KEY', 'Clave API de WAHA', 'La que mostró el instalador al final (también: sudo cat /opt/waha/.env)'],
         ['META_AD_ACCOUNT_ID', 'ID de la cuenta publicitaria de Meta', 'Configuración del negocio → Cuentas publicitarias → el número de la cuenta (sin «act_»). Activa la sección Meta Ads'],
         ['META_ADS_TOKEN', 'Token de Meta Ads (opcional)', 'Token del usuario del sistema con ads_read y ads_management. Si el de WhatsApp ya tiene esos permisos, déjalo vacío'],
-        ['STRIPE_SECRET_KEY', 'Clave secreta de Stripe', 'dashboard.stripe.com → Developers → API keys → Secret key (sk_live_…) o una Restricted key (rk_live_…)'],
-        ['STRIPE_WEBHOOK_SECRET', 'Signing secret del webhook de Stripe', 'dashboard.stripe.com → Developers → Webhooks → tu endpoint → Signing secret (whsec_…)'],
+        ['SQUARE_ACCESS_TOKEN', 'Access Token de Square (pagos con tarjeta)', 'developer.squareup.com → tu app → arriba elige Production → Credentials → Production Access token (empieza con EAAA…)'],
+        ['SQUARE_WEBHOOK_SIGNATURE_KEY', 'Signature key del webhook de Square', 'developer.squareup.com → tu app → Webhooks → Subscriptions → tu webhook → Signature key'],
+        ['SQUARE_LOCATION_ID', 'Location ID de Square (opcional)', 'developer.squareup.com → tu app → Locations (empieza con L…). Si lo dejas vacío se usa la primera sucursal activa'],
         ['GROQ_API_KEY', 'Clave de Groq (IA gratuita)', 'console.groq.com → API Keys (gsk_…)'],
         ['TWILIO_ACCOUNT_SID', 'Account SID de Twilio (llamadas)', 'console.twilio.com → Account Info → Account SID (empieza con AC)'],
         ['TWILIO_AUTH_TOKEN', 'Auth Token de Twilio', 'console.twilio.com → Account Info → Auth Token'],
@@ -404,10 +415,10 @@
         ['GOOGLE_CLIENT_SECRET', 'Client Secret de Google (Calendar)', 'El «Secreto del cliente» del mismo cliente OAuth (empieza con GOCSPX-)']
       ];
       var claveCard = el('div', { class: 'card' }, [el('h3', { class: 't', text: 'Claves de integración' }),
-        el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Stripe y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
+        el('p', { class: 'muted', style: 'margin-bottom:12px', text: 'Pega aquí las claves de Meta, Square y Groq. Se guardan cifradas y nadie puede volver a verlas; para cambiar una, pega la nueva.' })]);
       var cfgClaves = (await sb.rpc('claves_configuradas')).data || {};
       CLAVES.forEach(function (c) {
-        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' || c[0] === 'META_AD_ACCOUNT_ID' || c[0] === 'WAHA_URL' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
+        var inp = el('input', { class: 'input sm', type: c[0] === 'WHATSAPP_PHONE_ID' || c[0] === 'META_PAGE_ID' || c[0] === 'WHATSAPP_TEMPLATE' || c[0] === 'META_AD_ACCOUNT_ID' || c[0] === 'WAHA_URL' || c[0] === 'SQUARE_LOCATION_ID' ? 'text' : 'password', autocomplete: 'off', placeholder: cfgClaves[c[0]] ? '•••••••• (guardada)' : 'Pegar aquí', 'aria-label': c[1] });
         var pill = el('span', { class: 'pill ' + (cfgClaves[c[0]] ? 'completado' : 'pendiente'), text: cfgClaves[c[0]] ? 'Guardada' : 'Falta' });
         claveCard.appendChild(el('div', { class: 'field', style: 'margin-top:10px' }, [
           el('label', { style: 'display:flex;justify-content:space-between;gap:8px;align-items:center' }, [el('span', { text: c[1] }), pill]),

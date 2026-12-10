@@ -180,8 +180,8 @@
     m.inputs.fecha.addEventListener('input', cuotas.alCambiar);
   };
 
-  // Pasarela de un pago con tarjeta en línea (Stripe; los pocos pagos anteriores salen como «en línea»)
-  A.pasarela = function (p) { return /^(pi|cs|ch)_/.test(p.pasarela_id || '') ? 'Stripe' : 'en línea'; };
+  // Pasarela de un pago con tarjeta en línea (Square o Stripe, el sistema anterior)
+  A.pasarela = function (p) { return /^(pi|cs|ch|in)_/.test(p.pasarela_id || '') ? 'Stripe' : /^sqinv_/.test(p.pasarela_id || '') || /\(Square/.test(p.nota || '') ? 'Square' : 'en línea'; };
 
   /* Colores e íconos de cada método de pago */
   var MET_ICO = { efectivo: 'i-cash', zelle: 'i-zap', tarjeta: 'i-card', cashapp: 'i-dollar', transferencia: 'i-bank', cheque: 'i-receipt', otro: 'i-dots' };
@@ -240,10 +240,10 @@
     pagosMes = res[0].data || [];
     A.pintarCobrosPendientes(ui.facturas, cargar);
     var enlaces = res[3].data || [];
-    // Si hay enlaces de tarjeta esperando pago, se le pregunta a Stripe una vez (por si su aviso no llegó)
+    // Si hay enlaces de tarjeta esperando pago, se le pregunta al procesador (Square) una vez (por si su aviso no llegó)
     if (!verificado && enlaces.length) {
       verificado = true;
-      sb.functions.invoke('stripe-pago', { body: { tipo: 'verificar' } }).then(function (v) {
+      A.fnPagos().then(function (fn) { return sb.functions.invoke(fn, { body: { tipo: 'verificar' } }); }).then(function (v) {
         if (v.data && v.data.registrados) { A.toast(v.data.registrados === 1 ? 'Llegó un pago con tarjeta y quedó registrado.' : 'Llegaron ' + v.data.registrados + ' pagos con tarjeta y quedaron registrados.', 'ok'); cargar(); }
       });
     }
@@ -263,7 +263,7 @@
       ['verde', 'i-wallet', A.dinero(total) || '$0', 'Cobrado en ' + nombreMes,
         dif == null ? (anterior === 0 && total > 0 ? 'Primer mes con cobros' : 'Sin cobros en ' + nombreAnt) : el('span', { class: dif >= 0 ? 'sube' : 'baja' }, [A.icon(dif >= 0 ? 'i-up' : 'i-down', 'icon-sm'), Math.abs(dif) + '% vs ' + nombreAnt + ' (' + (A.dinero(anterior) || '$0') + ')'])],
       ['ambar', 'i-hourglass', A.dinero(totalSaldo) || '$0', 'Por cobrar', saldos.length ? saldos.length + (saldos.length === 1 ? ' caso con saldo' : ' casos con saldo') : 'Nadie te debe'],
-      ['azul', 'i-card', A.dinero(suma(tarjeta)) || '$0', 'Con tarjeta (Stripe)', tarjeta.length + (tarjeta.length === 1 ? ' pago' : ' pagos') + (enlaces.length ? ' · ' + enlaces.length + ' enlace' + (enlaces.length === 1 ? '' : 's') + ' esperando' : '')],
+      ['azul', 'i-card', A.dinero(suma(tarjeta)) || '$0', 'Con tarjeta (Square)', tarjeta.length + (tarjeta.length === 1 ? ' pago' : ' pagos') + (enlaces.length ? ' · ' + enlaces.length + ' enlace' + (enlaces.length === 1 ? '' : 's') + ' esperando' : '')],
       ['morado', 'i-receipt', String(pagosMes.length), 'Pagos en ' + nombreMes, pagosMes.length ? 'Promedio ' + A.dinero(Math.round(total / pagosMes.length * 100) / 100) : 'Aún no hay pagos']
     ].forEach(function (s, i) {
       ui.stats.appendChild(el('div', { class: 'cb-kpi ' + s[0], style: 'animation-delay:' + i * 60 + 'ms' }, [
@@ -309,12 +309,12 @@
     if (enlaces.length) {
       var cEn = el('div', { class: 'card cb-enlaces' }, [el('div', { class: 'cb-en-h' }, [
         el('h3', { class: 't cb-t' }, [A.icon('i-card', 'icon-sm'), 'Enlaces de tarjeta esperando pago · ' + enlaces.length + ' · ' + A.dinero(suma(enlaces))]),
-        el('button', { class: 'mini-btn', type: 'button', text: 'Revisar en Stripe', title: 'Preguntar a Stripe si ya se pagaron', onclick: async function () {
+        el('button', { class: 'mini-btn', type: 'button', text: 'Revisar pagos con tarjeta', title: 'Preguntar a Square si ya se pagaron', onclick: async function () {
           this.disabled = true;
-          var v = await sb.functions.invoke('stripe-pago', { body: { tipo: 'verificar' } });
+          var v = await sb.functions.invoke(await A.fnPagos(), { body: { tipo: 'verificar' } });
           this.disabled = false;
-          if (v.error) { A.toast('No se pudo revisar con Stripe.', 'error'); return; }
-          A.toast(v.data && v.data.registrados ? 'Se registraron ' + v.data.registrados + ' pago(s) con tarjeta.' : 'Todavía no hay pagos nuevos en Stripe.', v.data && v.data.registrados ? 'ok' : undefined);
+          if (v.error) { A.toast('No se pudo revisar los pagos con tarjeta.', 'error'); return; }
+          A.toast(v.data && v.data.registrados ? 'Se registraron ' + v.data.registrados + ' pago(s) con tarjeta.' : 'Todavía no hay pagos nuevos con tarjeta.', v.data && v.data.registrados ? 'ok' : undefined);
           if (v.data && v.data.registrados) cargar();
         } })
       ])]);

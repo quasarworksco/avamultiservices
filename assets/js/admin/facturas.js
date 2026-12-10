@@ -7,7 +7,7 @@
   var FORMAS = [
     ['zelle', 'Zelle', 'al Zelle del negocio'],
     ['cashapp', 'Cash App', 'al $cashtag del negocio'],
-    ['tarjeta', 'Tarjeta', 'enlace de pago con Stripe'],
+    ['tarjeta', 'Tarjeta', 'Square: tarjeta, Apple Pay, Google Pay, Cash App Pay o Afterpay'],
     ['efectivo', 'Efectivo', 'en la oficina'],
     ['transferencia', 'Transferencia', 'bancaria'],
     ['cheque', 'Cheque', 'a nombre de AVA Multiservices']
@@ -22,9 +22,9 @@
     return 'Hola ' + ((c && c.nombre) || '') + ', te envío la factura #' + f.numero + ' por ' + A.dinero(f.monto) + ' (' + f.concepto + ')' +
       (f.vence ? ', con vencimiento el ' + A.fecha(f.vence) : '') + '. Aquí puedes verla y ver cómo pagar: ' + A.urlFactura(f);
   }
-  // Cancela un enlace de pago con tarjeta: Stripe lo desactiva para que el cliente ya no pueda pagar con él
+  // Cancela un enlace de pago con tarjeta: el procesador lo desactiva para que el cliente ya no pueda pagar con él
   A.cancelarEnlace = async function (id) {
-    var r = await sb.functions.invoke('stripe-pago', { body: { tipo: 'cancelar', id: id } });
+    var r = await sb.functions.invoke(await A.fnPagos(), { body: { tipo: 'cancelar', id: id } });
     if (r.error) await sb.from('enlaces_pago').update({ estado: 'cancelado' }).eq('id', id);
   };
   A.enviarFactura = function (f, c) {
@@ -86,8 +86,8 @@
     var r = await sb.from('facturas').insert(filas);
     return !r.error;
   };
-  // Formas de pago de una cuota. Con Stripe conectado lleva tarjeta: el enlace se crea cuando el cliente abre su factura
-  // (reparación de crédito no: Stripe no lo permite)
+  // Formas de pago de una cuota. Con la tarjeta conectada (Square) lleva tarjeta: el enlace se crea cuando el cliente abre su factura
+  // (reparación de crédito nunca: se cobra por Zelle, transferencia o efectivo)
   A.formasCuota = async function (casoId) {
     var res = await Promise.all([negocio(), A.integraciones(), casoId ? sb.from('casos').select('servicio').eq('id', casoId).maybeSingle() : Promise.resolve({ data: null })]);
     var neg = res[0], m = [];
@@ -106,7 +106,7 @@
     if (!clientes.length) { A.toast('Primero crea un cliente.', 'error'); return; }
     var checks = el('div', { class: 'check-grid' });
     FORMAS.forEach(function (f) {
-      var falta = f[0] === 'tarjeta' && !integ.pagos ? 'Conecta Stripe en Ajustes para usarla' : f[0] === 'zelle' && !neg.zelle ? 'Pon el Zelle del negocio en Ajustes' : f[0] === 'cashapp' && !neg.cashapp ? 'Pon el $cashtag en Ajustes' : '';
+      var falta = f[0] === 'tarjeta' && !integ.pagos ? 'Conecta Square en Ajustes → Integraciones para usarla' : f[0] === 'zelle' && !neg.zelle ? 'Pon el Zelle del negocio en Ajustes' : f[0] === 'cashapp' && !neg.cashapp ? 'Pon el $cashtag en Ajustes' : '';
       var inp = el('input', { type: 'checkbox', value: f[0], disabled: !!falta });
       inp.checked = !falta && (f[0] === 'zelle' || f[0] === 'efectivo');
       checks.appendChild(el('label', { class: 'check' + (falta ? ' off' : '') }, [inp, el('span', null, [f[1], el('small', { class: 'muted', style: 'display:block;font-size:11.5px', text: falta || (f[0] === 'zelle' ? neg.zelle : f[0] === 'cashapp' ? neg.cashapp : f[2]) })])]));
@@ -148,9 +148,9 @@
           var okc = await A.programarCuotas({ cliente_id: d.cliente_id, caso_id: d.caso_id, concepto: d.concepto, detalle: d.detalle, metodos: met, grupo: d.grupo }, plan, 2, plan.length + 1);
           if (!okc) A.toast('La factura se creó, pero no se pudieron programar las demás cuotas.', 'error');
         }
-        // Con tarjeta se crea el enlace de Stripe y queda unido a la factura (al pagarlo, la factura se marca sola)
+        // Con tarjeta se crea el enlace de Square y queda unido a la factura (al pagarlo, la factura se marca sola)
         if (d.metodos.indexOf('tarjeta') !== -1) {
-          var s = await sb.functions.invoke('stripe-pago', { body: { tipo: 'monto', cliente_id: d.cliente_id, caso_id: d.caso_id, monto: Number(d.monto), descripcion: 'Factura #' + f.numero + ' · ' + d.concepto, factura_token: f.token } });
+          var s = await sb.functions.invoke(await A.fnPagos(), { body: { tipo: 'monto', cliente_id: d.cliente_id, caso_id: d.caso_id, monto: Number(d.monto), descripcion: 'Factura #' + f.numero + ' · ' + d.concepto, factura_token: f.token } });
           if (s.error) {
             var e = {}; try { e = await s.error.context.json(); } catch (_) { /* */ }
             A.toast((e.error || 'No se pudo crear el enlace de tarjeta.') + ' La factura se creó sin tarjeta.', 'error');
@@ -229,7 +229,7 @@
     if (f.estado === 'pendiente' || f.estado === 'programada') {
       var formas = el('div', { class: 'fac-formas' }, [el('div', { class: 'fac-formas-t', text: 'Cómo pagar' })]);
       f.metodos.forEach(function (k) {
-        var t = k === 'zelle' ? 'Zelle a ' + (neg.zelle || '—') : k === 'cashapp' ? 'Cash App a ' + (neg.cashapp || '—') : k === 'tarjeta' ? (f.enlaces_pago && f.enlaces_pago.estado === 'pendiente' ? 'Tarjeta con el enlace de Stripe' : 'Tarjeta (el cliente la paga desde su factura)') : k === 'efectivo' ? 'Efectivo en la oficina' : k === 'transferencia' ? 'Transferencia bancaria' : 'Cheque a nombre de AVA Multiservices';
+        var t = k === 'zelle' ? 'Zelle a ' + (neg.zelle || '—') : k === 'cashapp' ? 'Cash App a ' + (neg.cashapp || '—') : k === 'tarjeta' ? (f.enlaces_pago && f.enlaces_pago.estado === 'pendiente' ? 'Tarjeta con el enlace de pago (Square)' : 'Tarjeta (el cliente la paga desde su factura)') : k === 'efectivo' ? 'Efectivo en la oficina' : k === 'transferencia' ? 'Transferencia bancaria' : 'Cheque a nombre de AVA Multiservices';
         formas.appendChild(el('div', { class: 'fac-forma' }, [el('b', { text: NOMBRE[k] || k }), el('span', { class: 'muted', text: t })]));
       });
       hoja.appendChild(formas);

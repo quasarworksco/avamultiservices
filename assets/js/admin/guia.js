@@ -141,7 +141,7 @@
         { sel: '.card', texto: 'Documentos por servicio', t: 'Qué documentos pedir', x: 'La lista de documentos de cada servicio. El asistente la usa para decirle al cliente qué mandar por WhatsApp; el Seguro Social, el ITIN y los datos bancarios nunca los pide por chat.' },
         { sel: '.waha-card', t: 'WhatsApp', x: 'Aquí ves si el WhatsApp del CRM está conectado. Si se desconecta, escanea el código con el celular del negocio.' },
         { sel: '.card', texto: 'Google Calendar y Gmail', t: 'Google', x: 'La cuenta de Google del negocio: pasa las citas a tu calendario y envía los correos desde tu Gmail.' },
-        { sel: '.card', texto: 'Claves de integración', t: 'Claves de integración', x: 'Aquí se pegan las claves de Meta, Stripe y la IA. Se guardan cifradas y nadie puede volver a verlas. Nunca las mandes por chat ni por correo.' },
+        { sel: '.card', texto: 'Claves de integración', t: 'Claves de integración', x: 'Aquí se pegan las claves de Meta, Square y la IA. Se guardan cifradas y nadie puede volver a verlas. Nunca las mandes por chat ni por correo.' },
         { sel: '.card', texto: 'Tareas automáticas', t: 'Lo que el CRM hace solo', x: 'Cada día manda recordatorios de citas, pagos y documentos; el día 1 crea los casos de contabilidad y el 1 de abril los de Franchise Tax. Con estos botones lo puedes generar a mano.' }
       ]
     }
