@@ -601,17 +601,15 @@
         sb.rpc('gmail_estado').then(function (r) { return r.data || {}; }, function () { return {}; }),
         sb.rpc('pagos_estado').then(function (r) { return r.data || {}; }, function () { return {}; })
       ]).then(function (r) {
-        // Pagos con tarjeta: Square (si tiene sus claves) y, si no, el sistema anterior (Stripe)
+        // Pagos con tarjeta: solo Square (Stripe ya no se usa)
         var pg = r[6] || {};
-        if (pg.square) { r[0].pagos = true; r[0].webhook_pagos = !!pg.square_webhook; r[0].proveedorPagos = 'square'; }
-        else r[0].proveedorPagos = r[0].pagos ? 'stripe' : '';
+        r[0].pagos = !!pg.square; r[0].webhook_pagos = !!pg.square_webhook; r[0].proveedorPagos = pg.square ? 'square' : '';
         r[0].ia = !!r[1].GROQ_API_KEY; r[0].calendario = !!r[2].conectado; r[0].calendarioInfo = r[2]; r[0].llamadas = !!r[3].conectado; r[0].quickbooks = !!r[4].conectado; r[0].gmail = !!r[5].conectado; r[0].gmailInfo = r[5]; return r[0]; });
       return integCache;
     },
     limpiarIntegraciones: function () { integCache = null; },
-    // Función de pagos con tarjeta que toca usar: Square si está conectado; si no, la anterior
-    fnPagos: function () { return window.AVA.integraciones().then(function (i) { return i.proveedorPagos === 'stripe' ? 'stripe-pago' : 'square-pago'; }); },
-    nombrePagos: function (i) { return i && i.proveedorPagos === 'stripe' ? 'Stripe' : 'Square'; },
+    // Función de pagos con tarjeta (Square)
+    fnPagos: function () { return Promise.resolve('square-pago'); },
     vista: function (nombre, def) { vistas[nombre] = def; },
     ir: function (ruta) { if (location.hash === '#/' + ruta) navegar(); else location.hash = '#/' + ruta; },
     resumenCaso: function (t) {

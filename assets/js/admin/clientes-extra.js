@@ -245,7 +245,7 @@
     }
     async function cancelarAuto(p) {
       if (!confirm(susc(p) ? '¿Cancelar el cobro automático? Ya no se le cobrará solo cada mes; el plan vuelve a cobro manual.' : '¿Cancelar el enlace para activar el cobro automático?')) return;
-      var r = await sb.functions.invoke(p.stripe_suscripcion && !p.square_suscripcion ? 'stripe-pago' : await A.fnPagos(), { body: { tipo: 'cancelar_suscripcion', plan_id: p.id } });
+      var r = await sb.functions.invoke(await A.fnPagos(), { body: { tipo: 'cancelar_suscripcion', plan_id: p.id } });
       if (r.error) { var e = {}; try { e = await r.error.context.json(); } catch (_) { /* */ } A.toast(e.error || 'No se pudo cancelar.', 'error'); return; }
       A.toast(susc(p) ? 'Cobro automático cancelado.' : 'Enlace cancelado.'); pintar();
     }

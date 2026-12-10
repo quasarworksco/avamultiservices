@@ -32,8 +32,7 @@
   function pagarConTarjeta(btn) {
     btn.disabled = true; btn.firstChild.textContent = 'Abriendo el pago seguro…';
     var fn = function (nombre) { return fetch(API.replace('/rest/v1/rpc/', '/functions/v1/') + nombre, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'factura', token: token }) }).then(function (r) { return r.json(); }); };
-    // Square; si todavía no está conectado, el sistema anterior
-    fn('square-pago').then(function (j) { return j && j.codigo === 'no_conectado' ? fn('stripe-pago') : j; })
+    fn('square-pago')
       .then(function (j) {
         if (j && j.url) { location.href = j.url; return; }
         throw new Error((j && j.error) || '');

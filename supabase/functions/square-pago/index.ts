@@ -141,11 +141,17 @@ async function crearEnlace(db: SupabaseClient, p: Cobro) {
     cuerpo = { order: { location_id: loc, reference_id: c.id.slice(0, 40), metadata: meta,
       line_items: [{ name: p.concepto.slice(0, 200), quantity: '1', base_price_money: { amount: centavos, currency: 'USD' } }] } };
   }
-  const j = await square('online-checkout/payment-links', 'POST', {
+  const pedir = (conDatos: boolean) => square('online-checkout/payment-links', 'POST', {
     idempotency_key: crypto.randomUUID(), ...cuerpo, checkout_options: opciones,
-    pre_populated_data: Object.keys(pre).length ? pre : undefined,
+    pre_populated_data: conDatos && Object.keys(pre).length ? pre : undefined,
     payment_note: (p.concepto + (nombre ? ' · ' + nombre : '')).slice(0, 500)
   });
+  let j: Record<string, any>;
+  try { j = await pedir(true); } catch (e) {
+    // Square rechaza un teléfono o correo que no le parece válido: el enlace se crea sin llenar esos datos
+    if (!Object.keys(pre).length || /clave/.test((e as Error).message)) throw e;
+    j = await pedir(false);
+  }
   const l = j.payment_link || {};
   if (!l.url) throw new Error('Square no devolvió el enlace de pago.');
   const ins = await db.from('enlaces_pago').insert({ cliente_id: c.id, caso_id: p.caso_id || null, plan_id: p.plan_id || null, monto: p.monto, concepto: p.concepto.slice(0, 200),
