@@ -385,7 +385,7 @@
         intCard.appendChild(el('h3', { class: 't', style: 'margin-top:18px', text: 'Actividad reciente' }));
         ev.data.forEach(function (e) {
           intCard.appendChild(el('div', { class: 'muted', style: 'display:flex;gap:8px;justify-content:space-between;padding:6px 0;border-top:1px solid var(--line);font-size:13px' }, [
-            el('span', { text: (e.ok ? '✓ ' : '✕ ') + (FUENTES[e.fuente] || e.fuente) + ' · ' + e.tipo.replace(/_/g, ' ') + (e.detalle ? ' · ' + e.detalle : '') }), el('span', { style: 'flex:none', text: A.hace(e.created_at) })]));
+            el('span', { text: (e.ok ? '✓ ' : '✕ ') + (e.tipo === 'clave_guardada' ? 'Integraciones' : (FUENTES[e.fuente] || e.fuente)) + ' · ' + e.tipo.replace(/_/g, ' ') + (e.detalle ? ' · ' + e.detalle : '') }), el('span', { style: 'flex:none', text: A.hace(e.created_at) })]));
         });
       }
 
