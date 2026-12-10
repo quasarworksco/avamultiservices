@@ -85,7 +85,79 @@
   }).catch(noValido);
 
   /* ---------- Análisis inicial ---------- */
+  // Tabla por buró: la fila que no coincide entre burós queda marcada; las palabras mal escritas, resaltadas
+  function comparar(filas, buros) {
+    var bs = BUROS.filter(function (b) { return !buros || buros.indexOf(b[0]) !== -1; });
+    var tb = n('table', 'pc-comp');
+    tb.appendChild(n('tr', null, null, [n('th', null, '')].concat(bs.map(function (b) { var th = n('th', null, b[1]); th.style.setProperty('--c', b[2]); return th; }))));
+    (filas || []).forEach(function (f) {
+      tb.appendChild(n('tr', f.difiere ? 'dif' : null, null, [n('td', 'et', f.etiqueta)].concat(bs.map(function (b) {
+        var v = (f.valores || {})[b[0]], td = n('td');
+        if (v == null) { td.textContent = 'No aparece'; td.className = 'no'; return td; }
+        if (!v) { td.textContent = '—'; td.className = 'no'; return td; }
+        var malas = f.resaltar || [];
+        v = String(v).replace(/,(?=\S)/g, ',\u200b');
+        if (!malas.length) { td.textContent = v; return td; }
+        String(v).split(/(\s+|,)/).forEach(function (w) {
+          var k = w.toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Z0-9]/g, '');
+          td.appendChild(k && malas.indexOf(k) !== -1 ? n('mark', null, w) : document.createTextNode(w));
+        });
+        return td;
+      }))));
+    });
+    return n('div', 'pc-comp-wrap', null, [tb]);
+  }
+  function parrafo(doc, t) { if (t) doc.appendChild(n('p', 'pc-txt', t)); }
+
+  // Análisis con el formato del análisis que manda AVA: elementos a trabajar y el detalle por cuenta
+  function pintarAnalisis2(doc, d) {
+    var p = d.puntajes || {};
+    titulo(doc, 'Tus puntajes hoy', d.fecha_reporte ? 'Según tu reporte de los 3 burós del ' + fecha(d.fecha_reporte) + '.' : null);
+    doc.appendChild(n('div', 'pc-pts', null, BUROS.map(function (b) { return tarjetaPuntaje(b, p[b[0]]); })));
+    doc.appendChild(leyenda());
+    var sig = significado(p); if (sig) doc.appendChild(n('p', 'pc-sub', sig)).style.marginTop = '12px';
+
+    if ((d.elementos || []).length) {
+      titulo(doc, 'Elementos a trabajar');
+      doc.appendChild(n('ul', 'pc-elem', null, d.elementos.map(function (e) { return n('li', null, null, [n('b', null, e.titulo + ': '), e.texto]); })));
+    }
+    var per = d.personal || {};
+    if (per.texto || (per.tabla || []).length) {
+      titulo(doc, 'Información personal');
+      parrafo(doc, per.texto);
+      if ((per.tabla || []).length) doc.appendChild(comparar(per.tabla));
+    }
+    if ((d.detalle || []).length) {
+      titulo(doc, 'Cuentas negativas', 'Así reporta cada buró tus cuentas negativas. Lo marcado no coincide entre burós y es lo que usamos para disputarlas.');
+      d.detalle.forEach(function (c) {
+        var caja = n('section', 'pc-cta', null, [
+          n('div', 'pc-cta-t', null, [n('h3', null, c.titulo + (c.tipo ? ' (' + c.tipo + ')' : '')), n('span', 'pc-cta-m', null, [c.balance ? n('b', null, dinero(c.balance)) : null, chips(c.buros)])])
+        ]);
+        parrafo(caja, c.texto);
+        if ((c.tabla || []).length) caja.appendChild(comparar(c.tabla, c.buros.length > 1 ? null : c.buros));
+        doc.appendChild(caja);
+      });
+    }
+    var ci = d.consultas_info || {};
+    if (ci.texto || (d.consultas || []).length) {
+      titulo(doc, 'Inquiries (consultas)');
+      parrafo(doc, ci.texto);
+      if ((d.consultas || []).length) doc.appendChild(plegable(lista(d.consultas, function (x) { return [x.empresa, [fecha(x.fecha), x.cuenta ? 'Es de tu cuenta ' + x.cuenta : ''].filter(Boolean).join(' · '), chips([x.buro])]; }), 8));
+    }
+    var li = d.lineas || {};
+    if (li.texto) {
+      titulo(doc, 'Cuentas y líneas de crédito');
+      parrafo(doc, li.texto);
+      if ((li.positivas || []).length) doc.appendChild(lista(li.positivas, function (x) { return [x.cuenta, x.tipo ? x.tipo.charAt(0).toUpperCase() + x.tipo.slice(1) : '', chips(x.buros)]; }, 'ok'));
+    }
+    if ((d.plan || []).length) {
+      titulo(doc, 'Tu plan de trabajo', 'Así vamos a trabajar tu crédito, paso a paso.');
+      doc.appendChild(n('ol', 'pc-plan', null, d.plan.map(function (s) { return n('li', null, null, [n('b', null, s.titulo), s.texto ? n('span', null, s.texto) : null]); })));
+    }
+  }
+
   function pintarAnalisis(doc, d) {
+    if (d.formato === 2) { pintarAnalisis2(doc, d); return; }
     var p = d.puntajes || {}, t = d.totales || {};
     titulo(doc, 'Tus puntajes hoy', d.fecha_reporte ? 'Según tu reporte de los 3 burós del ' + fecha(d.fecha_reporte) + '.' : null);
     doc.appendChild(n('div', 'pc-pts', null, BUROS.map(function (b) { return tarjetaPuntaje(b, p[b[0]]); })));

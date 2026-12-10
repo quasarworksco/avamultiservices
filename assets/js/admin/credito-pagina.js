@@ -259,10 +259,11 @@
       } else {
         vista.appendChild(puntos(d.puntajes, 'Puntajes del reporte del ' + A.fecha(d.fecha_reporte || A.hoyISO())));
         vista.appendChild(el('div', { class: 'pc-num' }, [numero(d.totales.negativas, 'cuentas negativas'), numero(A.dinero(d.totales.balance), 'en balances negativos'), numero(d.totales.consultas, 'consultas'), numero(d.totales.errores, 'errores de nombre y dirección')]));
-        vista.appendChild(listaEditable('Cuentas negativas', d.negativas, function (x) { return x.cuenta + (x.acreedor_original ? ' (de ' + x.acreedor_original + ')' : '') + ' · ' + A.dinero(x.balance) + ' · ' + burosTxt(x.buros); }, 'negativas'));
+        if (d.formato === 2) editorAnalisis2(d);
+        else vista.appendChild(listaEditable('Cuentas negativas', d.negativas, function (x) { return x.cuenta + (x.acreedor_original ? ' (de ' + x.acreedor_original + ')' : '') + ' · ' + A.dinero(x.balance) + ' · ' + burosTxt(x.buros); }, 'negativas'));
         vista.appendChild(listaEditable('Consultas', d.consultas, function (x) { return x.empresa + (x.fecha ? ' · ' + A.fecha(x.fecha) : '') + ' · ' + burosTxt([x.buro]); }, 'consultas'));
-        vista.appendChild(listaEditable('Nombres que no coinciden', d.errores.nombres, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'nombres'));
-        vista.appendChild(listaEditable('Direcciones que no coinciden', d.errores.direcciones, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'direcciones'));
+        if (d.formato !== 2) vista.appendChild(listaEditable('Nombres que no coinciden', d.errores.nombres, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'nombres'));
+        if (d.formato !== 2) vista.appendChild(listaEditable('Direcciones que no coinciden', d.errores.direcciones, function (x) { return x.valor + ' · ' + burosTxt(x.buros); }, null, d.errores, 'direcciones'));
         d.plan_texto = d.plan_texto != null ? d.plan_texto : d.plan.map(function (p) { return p.titulo + ': ' + p.texto; }).join('\n');
         vista.appendChild(texto('Plan de trabajo (un paso por línea: «Título: texto»)', d, 'plan_texto', 6));
       }
@@ -323,14 +324,29 @@
       function add(clave, actual, que, persona) { if (actual == null || actual === '') return; campos[clave] = { actual: String(actual), que: que, persona: persona }; actuales[clave] = String(actual); }
       add('mensaje', d.mensaje, 'Mensaje de bienvenida arriba de la página, dirigido al cliente', 'tu');
       if (calc.tipo === 'ronda') { if (d.siguiente == null) d.siguiente = textoSiguiente(d); add('siguiente', d.siguiente, 'Lo que sigue en la próxima ronda', 'tu'); }
-      else add('plan_texto', d.plan_texto, 'Plan de trabajo: una línea por paso con el formato «Título: texto»; conserva los mismos pasos y la misma cantidad de líneas', 'tu');
+      else {
+        add('plan_texto', d.plan_texto, 'Plan de trabajo: una línea por paso con el formato «Título: texto»; conserva los mismos pasos y la misma cantidad de líneas', 'tu');
+        if (d.formato === 2) {
+          (d.elementos || []).forEach(function (x, i) { add('a_el_' + letra(i), x.texto, 'Punto «' + x.titulo + '» de «Elementos a trabajar»: corto, conserva todos los nombres, cifras y burós', 'tu'); });
+          if (d.personal) add('a_per', d.personal.texto, 'Información personal: qué datos están mal escritos y en qué buró; conserva cada palabra mal escrita tal cual, en mayúsculas', 'tu');
+          if (d.consultas_info) add('a_inq', d.consultas_info.texto, 'Inquiries: cuántas hay, cuáles son de sus cuentas y cuántas se pueden disputar; conserva todas las cifras y fechas', 'tu');
+          if (d.lineas) add('a_lin', d.lineas.texto, 'Cuentas positivas y uso de las tarjetas, con el consejo; conserva las cifras', 'tu');
+          (d.detalle || []).forEach(function (x, i) { add('a_cta_' + letra(i), x.texto, 'Cuenta ' + x.titulo + ': qué es y en qué no coinciden los burós; conserva todas las cifras, fechas y burós', 'tu'); });
+        }
+      }
       if (e && e.v) Object.keys(CAMPOS_E).forEach(function (c) { add('e_' + c, e[c], CAMPOS_E[c], 'usted'); });
       return { actuales: actuales, cuerpo: { tipo: calc.tipo === 'ronda' ? ('Actualización de la ronda ' + st.ronda + (e ? ' + estrategia de tradelines' : '')) : 'Análisis inicial', hechos: hechosIA(), brief: st.brief, campos: campos } };
     }
+    function letra(i) { return String.fromCharCode(97 + Math.min(i, 25)); }
     function aplicar(textos) {
       var d = calc.datos;
       Object.keys(textos).forEach(function (c) {
         if (c.indexOf('e_') === 0) { if (d.estrategia) d.estrategia[c.slice(2)] = textos[c]; }
+        else if (/^a_el_[a-z]$/.test(c)) { var x = (d.elementos || [])[c.charCodeAt(5) - 97]; if (x) x.texto = textos[c]; }
+        else if (/^a_cta_[a-z]$/.test(c)) { var y = (d.detalle || [])[c.charCodeAt(6) - 97]; if (y) y.texto = textos[c]; }
+        else if (c === 'a_per') { if (d.personal) d.personal.texto = textos[c]; }
+        else if (c === 'a_inq') { if (d.consultas_info) d.consultas_info.texto = textos[c]; }
+        else if (c === 'a_lin') { if (d.lineas) d.lineas.texto = textos[c]; }
         else d[c] = textos[c];
       });
     }
@@ -365,6 +381,24 @@
       return L.join('\n');
     }
     function numero(v, t) { return el('div', null, [el('b', { text: String(v) }), el('span', { text: t })]); }
+    // Análisis con el formato de AVA: cada texto se puede cambiar y cada cuenta se puede quitar
+    function editorAnalisis2(d) {
+      vista.appendChild(el('b', { class: 'pc-sec', text: 'Elementos a trabajar' }));
+      (d.elementos || []).forEach(function (e) { vista.appendChild(texto(e.titulo, e, 'texto', 3)); });
+      if (d.personal) vista.appendChild(texto('Información personal', d.personal, 'texto', 4));
+      vista.appendChild(el('b', { class: 'pc-sec', text: 'Cuentas negativas (' + (d.detalle || []).length + ')' }));
+      (d.detalle || []).forEach(function (c, i) {
+        var t = texto(c.titulo + (c.tipo ? ' (' + c.tipo + ')' : '') + ' · ' + A.dinero(c.balance) + ' · ' + burosTxt(c.buros), c, 'texto', 4);
+        t.appendChild(el('button', { class: 'link-btn danger', type: 'button', text: 'Quitar esta cuenta de la página', onclick: function () {
+          d.detalle.splice(i, 1);
+          var k = d.negativas.findIndex(function (x) { return x.cuenta === c.titulo; }); if (k !== -1) d.negativas.splice(k, 1);
+          recontar(); pintarVista();
+        } }));
+        vista.appendChild(t);
+      });
+      if (d.consultas_info) vista.appendChild(texto('Inquiries (consultas)', d.consultas_info, 'texto', 4));
+      if (d.lineas) vista.appendChild(texto('Cuentas y líneas de crédito', d.lineas, 'texto', 4));
+    }
     function texto(label, obj, k, filas) {
       var t = el('textarea', { class: 'input', rows: filas, maxlength: 3000 }); t.value = obj[k] || '';
       t.addEventListener('input', function () { obj[k] = t.value; });

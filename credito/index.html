@@ -51,6 +51,25 @@
     .pc-tabla .der { text-align: right; white-space: nowrap; }
     .pc-b { display: inline-flex; gap: 3px; flex-wrap: wrap; }
     .pc-b span { padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; color: #fff; background: var(--c); }
+    .pc-elem { margin: 0; padding: 18px 20px 18px 36px; background: var(--stone-50); border-radius: 14px; display: flex; flex-direction: column; gap: 10px; font-size: 15px; line-height: 1.55; }
+    .pc-elem b { color: var(--ink, #2A2A2A); }
+    .pc-txt { font-size: 15px; line-height: 1.6; margin: 0 0 12px; }
+    .pc-cta { margin: 0 0 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .pc-cta-t { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+    .pc-cta h3 { margin: 0; font-size: 17px; }
+    .pc-cta-m { display: inline-flex; align-items: center; gap: 8px; }
+    .pc-comp-wrap { overflow-x: auto; margin: 0 0 6px; }
+    .pc-comp { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .pc-comp th, .pc-comp td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+    .pc-comp th { font-size: 11px; font-weight: 700; border-bottom: 3px solid var(--c, var(--line)); }
+    .pc-comp td.et { color: var(--muted); font-weight: 600; width: 26%; }
+    .pc-comp td.no { color: var(--muted); }
+    .pc-comp tr.dif td { background: #fdf3e3; }
+    .pc-comp tr.dif td.et { color: #9a5b23; }
+    .pc-comp tr.dif td.et::before { content: "≠ "; font-weight: 700; }
+    .pc-comp mark { background: #f6d58e; color: inherit; border-radius: 3px; padding: 0 2px; }
+    @media (max-width: 560px) { .pc-comp { font-size: 11.5px; table-layout: fixed; } .pc-comp th, .pc-comp td { padding: 6px 4px; } .pc-comp th { font-size: 10px; } .pc-comp td.et { width: 24%; } .pc-elem { padding: 14px 14px 14px 30px; font-size: 14.5px; } }
+    @media print { .pc-comp tr.dif td { background: #fdf3e3 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
     .pc-items { display: flex; flex-direction: column; gap: 6px; }
     .pc-i { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 12px; background: var(--stone-50); font-size: 14.5px; }
     .pc-i > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -161,6 +180,6 @@
   </div>
 </div></main>
 <footer class="p-foot">AVA Multiservices · Dallas, Texas</footer>
-<script src="../assets/js/pagina-credito.js?v=20261210c"></script>
+<script src="../assets/js/pagina-credito.js?v=20261210x"></script>
 </body>
 </html>

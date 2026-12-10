@@ -2669,3 +2669,4 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .sp-record b { display: block; font-size: 14.5px; } .sp-record span:not(.sp-ico) { font-size: 13px; color: var(--muted, #6b6b6b); }
 .sp-record .btn { margin-left: auto; }
 .sp-frase { margin: 6px 0 0; font-size: 14px; color: var(--muted, #6b6b6b); font-style: italic; max-width: 560px; }
+.pc-sec { display: block; margin: 14px 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }

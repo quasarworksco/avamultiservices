@@ -134,7 +134,8 @@
       var neg = /^negative/i.test(c.estado_linea || '');
       BUROS.forEach(function (b) {
         var d = c.buros[b]; if (!d) return;
-        var mal = /derogatory/i.test(d.calificacion || '') || /collection|charge|late|repossess|foreclos|bankrupt|settle/i.test((d.estado_pago || '') + ' ' + (d.comentarios || ''));
+        var mal = /derogatory/i.test(d.calificacion || '') || /collection|charge.?off|late|repossess|foreclos|bankrupt|settle/i.test(d.estado_pago || '') ||
+          /charged off|charge.?off|collection|repossess|foreclos|bankrupt|settled|write.?off|delinquen/i.test(d.comentarios || '');
         var at = c.atrasos && c.atrasos[b];
         if (at && (at[30] || at[60] || at[90])) mal = true;
         d.negativa = mal;
