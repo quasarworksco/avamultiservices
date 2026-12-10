@@ -446,6 +446,7 @@
         if (ins.error) throw new Error('No se pudo crear la página.');
         cerrar(); recargar();
         enviar(k, ins.data);
+        if (calc.tipo === 'ronda' && d.numeros && Number(d.numeros.negativas_despues) === 0 && A.sorpresaRonda) A.sorpresaRonda(String(cli.nombre || '').split(' ')[0]);
       } catch (e) { A.msg(aviso, e.message || String(e)); }
       crear.disabled = false;
     }

@@ -238,6 +238,8 @@
       c.email ? el('a', { href: 'mailto:' + c.email }, [A.icon('i-mail'), 'Correo']) : null,
       c.solicitud_id && A.puede('solicitudes') ? el('a', { href: '#/solicitudes/' + c.solicitud_id }, [A.icon('i-inbox'), 'Ver solicitud original']) : null
     ]));
+    // Sorpresa: aniversario del cliente
+    if (A.aniversarioCliente) { var spAniv = el('div'); cont.appendChild(spAniv); var probarAniv = sessionStorage.getItem('ava_probar_aniv') === '1'; if (probarAniv) sessionStorage.removeItem('ava_probar_aniv'); A.aniversarioCliente(c, spAniv, probarAniv); }
 
     // Casos
     var casos = (c.casos || []).slice().sort(function (a, b) { return (a.estado === 'activo' ? 0 : 1) - (b.estado === 'activo' ? 0 : 1) || new Date(b.created_at) - new Date(a.created_at); });

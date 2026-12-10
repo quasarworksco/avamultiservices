@@ -104,11 +104,16 @@
     render: async function (cont) {
       var yo = A.yo();
       var nombre = (yo.nombre || yo.email).split(' ')[0];
+      var fraseHoy = el('p', { class: 'sp-frase', hidden: true });
       cont.appendChild(el('div', { class: 'ph' }, [el('div', null, [
         el('div', { class: 'kicker', text: new Date().toLocaleDateString('es-US', { weekday: 'long', day: 'numeric', month: 'long' }) }),
-        el('h1', null, [saludo() + ', ', el('span', { class: 'serif', text: nombre })])
+        el('h1', null, [saludo() + ', ', el('span', { class: 'serif', text: nombre })]),
+        fraseHoy
       ]), A.puede('mensajes') ? el('div', { class: 'acts' }, [A.botInterruptor()]) : null]));
       var kpis = el('div', { class: 'stats kpis' });
+      // Sorpresas: frase del día y récord del mes
+      if (A.fraseDelDia) A.fraseDelDia().then(function (f) { if (f) { fraseHoy.textContent = f; fraseHoy.hidden = false; } });
+      if (A.medallaRecord) { var probarRec = sessionStorage.getItem('ava_probar_record') === '1'; if (probarRec) sessionStorage.removeItem('ava_probar_record'); A.medallaRecord(kpis, probarRec); }
       var hoyBox = el('div', { class: 'card' }, [el('h3', { class: 't', text: 'Para hoy' }), el('div', { class: 'muted', text: 'Cargando…' })]);
       var der = el('div');
       cont.appendChild(kpis);

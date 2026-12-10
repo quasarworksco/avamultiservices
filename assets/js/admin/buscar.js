@@ -31,6 +31,7 @@
       if (e.key === 'Escape') { e.preventDefault(); cerrar(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); marcar(); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); marcar(); }
+      else if (e.key === 'Enter' && A.secretoBusqueda && A.secretoBusqueda(input.value)) { e.preventDefault(); cerrar(); }
       else if (e.key === 'Enter' && items[sel]) { e.preventDefault(); ir(items[sel]); }
     }
     bg.addEventListener('mousedown', function (e) { if (e.target === bg) cerrar(); });

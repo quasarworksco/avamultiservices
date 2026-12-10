@@ -314,6 +314,7 @@
       var u = await sb.from('oportunidades').update(camb).eq('id', o.id).select('*').single();
       if (u.error) { o.etapa = antes.etapa; pintar(); A.toast(errorTarjeta(u.error), 'error'); return; }
       Object.assign(o, u.data); pintar();
+      if ((etapa === 'ganado' || etapa === 'cerrado') && A.sorpresaVenta) A.sorpresaVenta(o.nombre);
       A.deshacible((o.nombre || 'Tarjeta') + ' → ' + nombreEtapa(pipe, etapa), async function () {
         // Vuelve como estaba (en pausa si lo estaba). Los mensajes que ya le salieron de esa etapa no se repiten.
         var r = await sb.from('oportunidades').update({ etapa: antes.etapa, estado: antes.estado, pausar: antes.pausada }).eq('id', o.id); if (r.error) throw r.error;

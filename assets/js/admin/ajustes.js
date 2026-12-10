@@ -431,7 +431,7 @@
         ])]);
 
       var wahaCard = tarjetaWaha(), qbCard = tarjetaQb(), gcCard = tarjetaGoogle(), correoCard = tarjetaCorreo();
-      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, correoCard, docCard]), el('div', null, [wahaCard, gcCard, qbCard, intCard, claveCard, autoCard])]));
+      cont.appendChild(el('div', { class: 'cols' }, [el('div', null, [negCard, citCard, correoCard, docCard]), el('div', null, [wahaCard, gcCard, qbCard, intCard, claveCard, autoCard, A.tarjetaSorpresas ? A.tarjetaSorpresas() : null])]));
       // Regreso de Google después de autorizar
       var gcr = location.search.match(/gc=(\w+)/);
       if (gcr) { A.toast({ ok: 'Google conectado. Tus citas se están pasando a Google y, si marcaste Gmail, los correos ya salen desde tu cuenta.', cancelado: 'Se canceló la conexión con Google.' }[gcr[1]] || 'No se pudo conectar Google Calendar. Mira el motivo en «Actividad reciente».', gcr[1] === 'ok' ? '' : 'error'); history.replaceState(null, '', location.pathname + '#/ajustes'); A.limpiarIntegraciones(); }

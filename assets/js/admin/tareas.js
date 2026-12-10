@@ -22,6 +22,7 @@
       t.hecha = chk.checked;
       fila.classList.toggle('done', chk.checked);
       A.contarTareas();
+      if (chk.checked && A.revisarCero) A.revisarCero();
       if (chk.checked) A.deshacible('Tarea completada', async function () {
         var r = await sb.from('tareas').update({ hecha: false, hecha_at: null }).eq('id', t.id); if (r.error) throw r.error;
         t.hecha = false; A.contarTareas(); if (alCambiar) alCambiar();
