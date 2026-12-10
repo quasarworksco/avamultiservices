@@ -541,4 +541,149 @@
         ])
       ]) });
   }
+
+  /* ---------- Sección aparte «Páginas de crédito»: todas las páginas, filtros e historial por cliente ---------- */
+  var fpc = { q: '', tipo: '', estado: 'activa', mes: '' };
+  function tipoDe(p) { return p.tipo === 'ronda' ? 'Ronda ' + (p.ronda || '') + (p.estr ? ' + estrategia' : '') : 'Análisis inicial'; }
+  function vistasTxt(p) { return p.vistas ? 'La abrió ' + (p.vistas === 1 ? '1 vez' : p.vistas + ' veces') + ' · ' + A.hace(p.vista_at) : 'Aún no la abre'; }
+  async function casoCompleto(id) { var r = await sb.from('casos').select('*').eq('id', id).single(); return r.data; }
+  async function reportesDe(casoId) {
+    var r = await sb.from('reportes_credito').select('id,created_at,fecha_reporte,puntajes,cuentas,consultas').eq('caso_id', casoId).order('fecha_reporte', { ascending: true, nullsFirst: true }).order('created_at');
+    return r.data || [];
+  }
+  async function abrirGenerador(casoId, pagina, alTerminar) {
+    var k = await casoCompleto(casoId);
+    if (!k) { A.toast('No se encontró el caso de crédito.', 'error'); return; }
+    var reps = await reportesDe(k.id);
+    if (pagina) { var x = await sb.from('paginas_credito').select('id,token,tipo,ronda,datos,brief').eq('id', pagina.id).single(); if (x.error) { A.toast('No se pudo abrir.', 'error'); return; } pagina = x.data; }
+    generador(k, reps, alTerminar, pagina);
+  }
+  function accionesPagina(p, recargar) {
+    return el('div', { class: 'disp-act' }, [
+      el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
+      p.estado === 'activa' && p.caso_id ? el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: function () { abrirGenerador(p.caso_id, p, recargar); } }) : null,
+      p.estado === 'activa' ? el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar({ cliente_id: p.cliente_id }, p); } }) : null,
+      p.estado === 'activa' ? el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
+        if (!confirm('¿Anular esta página? El enlace dejará de funcionar.')) return;
+        var u = await sb.from('paginas_credito').update({ estado: 'anulada' }).eq('id', p.id);
+        if (u.error) { A.toast('No se pudo anular.', 'error'); return; }
+        recargar();
+      } }) : el('span', { class: 'muted', text: 'Anulada' })
+    ]);
+  }
+  async function elegirCaso(recargar) {
+    var r = await sb.from('casos').select('id,etapa,estado,clientes(nombre,apellidos)').eq('servicio', 'credito').order('updated_at', { ascending: false }).limit(1000);
+    var casos = (r.data || []).filter(function (k) { return k.estado !== 'cancelado'; });
+    if (!casos.length) { A.toast('No hay casos de crédito todavía.', 'error'); return; }
+    casos.sort(function (a, b) { return A.nombreDe(a.clientes || {}).localeCompare(A.nombreDe(b.clientes || {})); });
+    var m = A.modal({ titulo: 'Generar página de crédito', ok: 'Continuar',
+      campos: [{ k: 'caso_id', label: 'Cliente (caso de crédito)', type: 'select', full: true, options: casos.map(function (k) { return [k.id, A.nombreDe(k.clientes || {}) + ' · ' + (k.etapa || '') + (k.estado === 'completado' ? ' · completado' : '')]; }) }],
+      guardar: function () { var id = m.inputs.caso_id.value; setTimeout(function () { abrirGenerador(id, null, recargar); }, 50); return true; } });
+  }
+
+  A.vista('paginas-credito', {
+    permiso: 'casos',
+    render: function (cont, partes) { if (partes && partes[0]) detalleCliente(cont, partes[0]); else listaPaginas(cont); }
+  });
+
+  function listaPaginas(cont) {
+    var stats = el('div', { class: 'pcv-kpis' }), lista = el('div', { class: 'pcv-lista' }), todas = [];
+    cont.appendChild(A.cabecera('Crédito', 'Páginas', 'de crédito', [
+      el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { elegirCaso(cargar); } }, [A.icon('i-upload', 'icon-sm'), el('span', { text: 'Generar página' })])
+    ]));
+    cont.appendChild(el('p', { class: 'muted', style: 'margin-top:10px;max-width:680px', text: 'Todas las páginas que se han mandado a los clientes de crédito. Toca un cliente para ver su historial de reportes y páginas. También puedes generarlas desde cada caso de crédito.' }));
+    cont.appendChild(stats);
+    function sel(k, ops, label) {
+      var s = el('select', { class: 'input sm', 'aria-label': label, style: 'max-width:200px' }, ops.map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+      s.value = fpc[k]; s.addEventListener('change', function () { fpc[k] = s.value; pintar(); }); return s;
+    }
+    var mes = el('input', { class: 'input sm', type: 'month', 'aria-label': 'Mes', style: 'max-width:170px' }); mes.value = fpc.mes;
+    mes.addEventListener('change', function () { fpc.mes = mes.value; pintar(); });
+    cont.appendChild(el('div', { class: 'tools' }, [
+      el('input', { class: 'input search', type: 'search', placeholder: 'Buscar cliente', value: fpc.q, oninput: function () { fpc.q = this.value; pintar(); } }),
+      sel('tipo', [['', 'Todos los tipos'], ['analisis', 'Análisis inicial'], ['ronda', 'Rondas'], ['estrategia', 'Ronda + estrategia']], 'Tipo'),
+      sel('estado', [['activa', 'Activas'], ['sin_abrir', 'No la ha abierto'], ['anulada', 'Anuladas'], ['', 'Todas']], 'Estado'),
+      mes
+    ]));
+    cont.appendChild(lista);
+    async function cargar() {
+      lista.innerHTML = ''; lista.appendChild(el('div', { class: 'muted', text: 'Cargando…' }));
+      var r = await sb.from('paginas_credito').select('id,token,tipo,ronda,estado,created_at,vistas,vista_at,caso_id,cliente_id,estr:datos->estrategia->>resumen,clientes(nombre,apellidos)').order('created_at', { ascending: false }).limit(2000);
+      if (r.error) { lista.innerHTML = ''; lista.appendChild(el('div', { class: 'alert warn', text: 'No se pudieron cargar las páginas.' })); return; }
+      todas = r.data || [];
+      var ahora = new Date(), m0 = new Date(ahora.getFullYear(), ahora.getMonth(), 1).toISOString();
+      var act = todas.filter(function (p) { return p.estado === 'activa'; });
+      var mesAct = act.filter(function (p) { return p.created_at >= m0; });
+      stats.innerHTML = '';
+      [[mesAct.length, 'enviadas este mes'], [act.filter(function (p) { return p.vistas; }).length, 'ya las abrió el cliente'], [act.filter(function (p) { return !p.vistas; }).length, 'aún sin abrir', 'warn'], [act.length, 'activas en total']].forEach(function (x) {
+        stats.appendChild(el('div', { class: 'pcv-kpi' + (x[2] ? ' ' + x[2] : '') }, [el('b', { text: String(x[0]) }), el('span', { text: x[1] })]));
+      });
+      pintar();
+    }
+    function pintar() {
+      var q = fpc.q.trim().toLowerCase();
+      var vis = todas.filter(function (p) {
+        if (fpc.estado === 'sin_abrir' ? (p.estado !== 'activa' || p.vistas) : (fpc.estado && p.estado !== fpc.estado)) return false;
+        if (fpc.tipo === 'estrategia' ? !(p.tipo === 'ronda' && p.estr) : (fpc.tipo && p.tipo !== fpc.tipo)) return false;
+        if (fpc.mes && p.created_at.slice(0, 7) !== fpc.mes) return false;
+        return !q || A.nombreDe(p.clientes || {}).toLowerCase().indexOf(q) !== -1;
+      });
+      lista.innerHTML = '';
+      if (!vis.length) { lista.appendChild(el('div', { class: 'empty' }, todas.length ? ['Sin resultados con estos filtros.'] : [el('b', { text: 'Aún no hay páginas' }), 'Toca «Generar página», elige al cliente y sube sus PDF.'])); return; }
+      vis.forEach(function (p) {
+        lista.appendChild(el('div', { class: 'cot-i pcv-fila' + (p.estado !== 'activa' ? ' anulada' : '') }, [
+          el('div', null, [
+            p.caso_id ? el('a', { class: 'pcv-cli', href: '#/paginas-credito/' + p.caso_id, text: A.nombreDe(p.clientes || {}) || 'Cliente' }) : el('b', { text: A.nombreDe(p.clientes || {}) || 'Cliente' }),
+            el('div', { class: 'muted', text: tipoDe(p) + ' · ' + A.fecha(p.created_at.slice(0, 10)) }),
+            p.estado === 'activa' ? el('div', { class: 'cot-vista' + (p.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'), el('span', { text: vistasTxt(p) })]) : null
+          ]),
+          accionesPagina(p, cargar)
+        ]));
+      });
+    }
+    cargar();
+  }
+
+  async function detalleCliente(cont, casoId) {
+    cont.appendChild(el('a', { class: 'link-btn', href: '#/paginas-credito', text: '← Todas las páginas' }));
+    var k = await casoCompleto(casoId);
+    if (!k) { cont.appendChild(el('div', { class: 'empty', text: 'No se encontró este caso de crédito.' })); return; }
+    var cli = (await sb.from('clientes').select('nombre,apellidos').eq('id', k.cliente_id).single()).data || {};
+    var recargar = function () { cont.innerHTML = ''; detalleCliente(cont, casoId); };
+    cont.appendChild(A.cabecera('Páginas de crédito', A.nombreDe(cli), k.etapa || '', [
+      el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: function () { A.verCaso(k.id, recargar); } }, [A.icon('i-kanban', 'icon-sm'), el('span', { text: 'Abrir caso' })]),
+      el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { abrirGenerador(k.id, null, recargar); } }, [A.icon('i-upload', 'icon-sm'), el('span', { text: 'Generar página' })])
+    ]));
+    var res = await Promise.all([reportesDe(k.id), sb.from('paginas_credito').select('id,token,tipo,ronda,estado,created_at,vistas,vista_at,caso_id,cliente_id,estr:datos->estrategia->>resumen').eq('cliente_id', k.cliente_id).order('created_at', { ascending: false })]);
+    var reps = res[0], pags = res[1].data || [];
+    // Reportes: cómo fue subiendo
+    var cajaR = el('div', { class: 'cot-box pcv-box' }, [el('b', { text: 'Historial de reportes (' + reps.length + ')' })]);
+    if (!reps.length) cajaR.appendChild(el('p', { class: 'muted', text: 'Todavía no hay reportes guardados. Se guardan solos al subir el reporte 3B en el generador o en el caso.' }));
+    else {
+      var primero = reps[0].puntajes || {};
+      var tabla = el('table', { class: 'pcv-tabla' }, [el('thead', null, [el('tr', null, [el('th', { text: 'Fecha' })].concat(BUROS.map(function (b) { return el('th', { text: BN[b] }); })).concat([el('th', { text: 'Negativas' }), el('th', { text: 'Consultas' })]))])]);
+      var tb = el('tbody');
+      reps.slice().reverse().forEach(function (r) {
+        var p = r.puntajes || {};
+        tb.appendChild(el('tr', null, [el('td', { text: A.fecha(r.fecha_reporte || r.created_at.slice(0, 10)) })].concat(BUROS.map(function (b) {
+          var dif = p[b] && primero[b] && r !== reps[0] ? p[b] - primero[b] : null;
+          return el('td', null, [String(p[b] || '—'), dif ? el('small', { class: dif > 0 ? 'sube' : 'baja', text: ' ' + (dif > 0 ? '+' : '') + dif }) : null]);
+        })).concat([el('td', { text: String((r.cuentas || []).filter(function (c) { return c.negativa; }).length) }), el('td', { text: String((r.consultas || []).length) })])));
+      });
+      tabla.appendChild(tb);
+      cajaR.appendChild(el('div', { class: 'pcv-scroll' }, [tabla]));
+      if (reps.length > 1) cajaR.appendChild(el('p', { class: 'muted', style: 'margin-top:8px', text: 'Los puntos en verde son lo que subió desde el primer reporte.' }));
+    }
+    // Páginas enviadas
+    var cajaP = el('div', { class: 'cot-box pcv-box' }, [el('b', { text: 'Páginas enviadas (' + pags.length + ')' })]);
+    if (!pags.length) cajaP.appendChild(el('p', { class: 'muted', text: 'Aún no se le ha mandado ninguna página.' }));
+    pags.forEach(function (p) {
+      cajaP.appendChild(el('div', { class: 'cot-i' + (p.estado !== 'activa' ? ' anulada' : '') }, [
+        el('div', null, [el('b', { text: tipoDe(p) + ' · ' + A.fecha(p.created_at.slice(0, 10)) }),
+          p.estado === 'activa' ? el('div', { class: 'cot-vista' + (p.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'), el('span', { text: vistasTxt(p) })]) : null]),
+        accionesPagina(p, recargar)
+      ]));
+    });
+    cont.appendChild(el('div', { class: 'pcv-dos' }, [cajaP, cajaR]));
+  }
 })();

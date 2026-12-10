@@ -2623,3 +2623,23 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .pc-ia .fi-campo { margin-bottom: 8px; }
 .pc-ia-msg:empty { display: none; }
 .pc-ia-msg { margin-top: 10px; font-size: 13px; }
+/* Sección «Páginas de crédito» */
+.pcv-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0 6px; }
+.pcv-kpi { padding: 14px; border-radius: 14px; background: var(--surface, #fff); border: 1px solid var(--line, #e6e3de); }
+.pcv-kpi b { display: block; font-size: 26px; line-height: 1.1; }
+.pcv-kpi span { font-size: 12.5px; color: var(--muted, #6b6b6b); }
+.pcv-kpi.warn b { color: #b4472f; }
+.pcv-lista { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.pcv-fila { padding: 12px 14px; border-radius: 14px; background: var(--surface, #fff); border: 1px solid var(--line, #e6e3de); }
+.pcv-cli { font-weight: 700; color: inherit; text-decoration: none; }
+.pcv-cli:hover { text-decoration: underline; }
+.cot-i.anulada { opacity: .6; }
+.pcv-dos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 16px; align-items: start; }
+.pcv-box > b { display: block; margin-bottom: 10px; }
+.pcv-scroll { overflow-x: auto; }
+.pcv-tabla { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.pcv-tabla th, .pcv-tabla td { padding: 8px 6px; border-bottom: 1px solid var(--line, #e6e3de); text-align: left; white-space: nowrap; }
+.pcv-tabla th { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted, #6b6b6b); }
+.pcv-tabla small.sube { color: #15803d; font-weight: 700; }
+.pcv-tabla small.baja { color: #b4472f; font-weight: 700; }
+@media (max-width: 860px) { .pcv-dos { grid-template-columns: 1fr; } .pcv-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
