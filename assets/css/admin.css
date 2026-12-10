@@ -2608,3 +2608,8 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .pc-tx textarea { width: 100%; }
 .pc-url { padding: 10px 12px; border-radius: 10px; background: var(--stone-50); font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .pc-pts2 { grid-template-columns: 1fr; } }
+.pc-estr { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; }
+.pc-orden { display: flex; flex-direction: column; gap: 6px; }
+.pc-orden-i { display: grid; grid-template-columns: 120px 1fr 2fr; gap: 6px; }
+.pc-orden-i .input { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .pc-orden-i { grid-template-columns: 1fr; } }

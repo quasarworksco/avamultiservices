@@ -70,7 +70,35 @@
     .pc-sig .pc-k { color: #d9c4ac; margin-bottom: 6px; }
     .pc-vacio { padding: 12px 14px; border-radius: 12px; background: #eef8f1; color: #15803d; font-size: 14px; font-weight: 600; }
     .pc-mas { margin-top: 6px; }
+    /* Estrategia de tradelines */
+    .pc-sep { margin: 40px -4px 0; padding: 22px 18px; border-radius: 20px; background: var(--accent); color: #fff; }
+    .pc-sep .pc-k { color: #eadfd2; }
+    .pc-sep h2 { margin: 6px 0 0; color: #fff; }
+    .pc-tx { font-size: 15px; line-height: 1.65; white-space: pre-wrap; margin: 0; }
+    .pc-caja { padding: 14px 16px; border-radius: 16px; background: var(--accent-50, #f3efea); }
+    .pc-linea { position: relative; display: flex; flex-direction: column; gap: 14px; padding-left: 4px; }
+    .pc-linea::before { content: ""; position: absolute; left: 49px; top: 8px; bottom: 8px; width: 2px; background: var(--stone, #d2d1cd); }
+    .pc-linea-i { position: relative; display: grid; grid-template-columns: 92px 1fr; gap: 14px; align-items: start; }
+    .pc-cuando { position: relative; z-index: 1; padding: 6px 8px; border-radius: 999px; background: var(--charcoal); color: #fff; font-size: 11.5px; font-weight: 700; text-align: center; line-height: 1.25; }
+    .pc-linea-i b { display: block; font-size: 15.5px; padding-top: 4px; }
+    .pc-linea-i p { margin: 3px 0 0; font-size: 14px; color: var(--muted); line-height: 1.5; }
+    .pc-check, .pc-sino ul { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pc-check li, .pc-sino li { position: relative; padding-left: 26px; font-size: 14.5px; line-height: 1.5; }
+    .pc-check li::before, .pc-sino .si li::before { content: "✓"; position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 50%; background: #e3f4e8; color: #15803d; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+    .pc-sino .no li::before { content: "✕"; position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 50%; background: #fbeae5; color: #b4472f; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+    .pc-sino { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .pc-sino > div { padding: 16px; border-radius: 16px; }
+    .pc-sino .si { background: #eef8f1; } .pc-sino .no { background: #fdf1ee; }
+    .pc-sino b { display: block; margin-bottom: 10px; font-size: 13px; letter-spacing: 0.12em; }
+    .pc-sino .si b { color: #15803d; } .pc-sino .no b { color: #b4472f; }
+    .pc-pasos { margin: 0; padding: 0; list-style: none; counter-reset: p; display: flex; flex-direction: column; gap: 8px; }
+    .pc-pasos li { position: relative; counter-increment: p; padding: 11px 14px 11px 48px; border-radius: 12px; background: var(--stone-50); font-size: 14.5px; line-height: 1.45; }
+    .pc-pasos li::before { content: counter(p); position: absolute; left: 12px; top: 9px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+    .pc-cta { margin-top: 12px; }
     @media (max-width: 560px) {
+      .pc-sino { grid-template-columns: 1fr; }
+      .pc-linea-i { grid-template-columns: 78px 1fr; gap: 10px; }
+      .pc-linea::before { left: 42px; }
       .pc h2 { font-size: 23px; }
       .pc-p b { font-size: 30px; }
       .pc-p { padding: 12px 4px 10px; }
@@ -95,6 +123,6 @@
   </div>
 </div></main>
 <footer class="p-foot">AVA Multiservices · Dallas, Texas</footer>
-<script src="../assets/js/pagina-credito.js?v=20261210a"></script>
+<script src="../assets/js/pagina-credito.js?v=20261210b"></script>
 </body>
 </html>

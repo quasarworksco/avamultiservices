@@ -147,6 +147,7 @@
     titulo(doc, 'Tu ronda en números');
     var cajas = [n('div', null, null, [n('b', null, String(num.eliminados || 0)), n('span', null, num.eliminados === 1 ? 'registro eliminado' : 'registros eliminados')])];
     if (num.puntos != null && num.puntos > 0) cajas.push(n('div', null, null, [n('b', null, '+' + num.puntos), n('span', null, 'puntos en total')]));
+    if (num.deuda_eliminada) cajas.push(n('div', null, null, [n('b', null, dinero(num.deuda_eliminada)), n('span', null, 'de deuda negativa eliminada')]));
     cajas.push(n('div', 'claro', null, [n('b', null, (num.negativas_antes != null ? num.negativas_antes + ' → ' : '') + num.negativas_despues), n('span', null, 'cuentas negativas en los 3 burós')]));
     cajas.push(n('div', 'claro', null, [n('b', null, (num.consultas_antes != null ? num.consultas_antes + ' → ' : '') + num.consultas_despues), n('span', null, 'consultas')]));
     doc.appendChild(n('div', 'pc-num', null, cajas));
@@ -178,5 +179,46 @@
       doc.appendChild(n('p', 'pc-sub', 'Cuentas que seguimos trabajando:')).style.marginTop = '14px';
       doc.appendChild(plegable(lista(pend, function (x) { return [x.cuenta, '', chips(x.buros)]; }), 6));
     } else if (!d.siguiente) doc.appendChild(n('div', 'pc-vacio', 'Tu reporte ya no muestra cuentas negativas.'));
+    var ep = d.errores_pendientes || {}, errs = (ep.nombres || []).map(function (x) { return { t: x.valor, s: 'Nombre', b: x.buros }; }).concat((ep.direcciones || []).map(function (x) { return { t: x.valor, s: 'Dirección', b: x.buros }; }));
+    if (errs.length) {
+      doc.appendChild(n('p', 'pc-sub', null, ['Errores de nombre y dirección que vamos a corregir' + (ep.nombre_correcto ? ' (tu nombre correcto: ' : ''), ep.nombre_correcto ? n('b', null, ep.nombre_correcto) : null, ep.nombre_correcto ? ')' : '', ':'])).style.marginTop = '14px';
+      doc.appendChild(plegable(lista(errs, function (x) { return [x.t, x.s, chips(x.b)]; }), 6));
+    }
+    if (d.estrategia) pintarEstrategia(doc, d.estrategia);
+  }
+
+  /* ---------- Estrategia de tradelines ---------- */
+  function pasos(lista) { return n('ol', 'pc-pasos', null, (lista || []).map(function (x) { return n('li', null, x); })); }
+  function pintarEstrategia(doc, e) {
+    doc.appendChild(n('div', 'pc-sep', null, [n('span', 'pc-k', 'Estrategia de tradelines'), n('h2', null, 'Cómo vamos a construir tu crédito positivo')]));
+    if (e.situacion) { titulo(doc, 'Tu situación actual'); doc.appendChild(n('p', 'pc-tx', e.situacion)); }
+    if ((e.orden || []).length) {
+      titulo(doc, 'Orden recomendado', 'Hazlo en este orden para que cada paso sume.');
+      doc.appendChild(n('div', 'pc-linea', null, e.orden.filter(function (o) { return o.que || o.texto; }).map(function (o) {
+        return n('div', 'pc-linea-i', null, [n('span', 'pc-cuando', o.cuando || ''), n('div', null, null, [n('b', null, o.que || ''), o.texto ? n('p', null, o.texto) : null])]);
+      })));
+    }
+    if ((e.au_requisitos || []).length) {
+      titulo(doc, 'Usuario autorizado', 'Una persona de confianza te agrega como usuario autorizado en su tarjeta y su buen historial suma en tu reporte. La tarjeta debe cumplir con esto:');
+      doc.appendChild(n('ul', 'pc-check', null, e.au_requisitos.map(function (x) { return n('li', null, x); })));
+    }
+    if ((e.creditstrong_pasos || []).length || e.creditstrong_link) {
+      titulo(doc, 'CreditStrong · Plan Installment', 'Una cuenta a plazos que reporta tus pagos a tiempo a los 3 burós cada mes.');
+      doc.appendChild(pasos(e.creditstrong_pasos));
+      if (/^https?:\/\//i.test(e.creditstrong_link || '')) { var a = n('a', 'btn btn-primary pc-cta', null, [n('span', 'btn-label', 'Abrir CreditStrong')]); a.href = e.creditstrong_link; a.target = '_blank'; a.rel = 'noopener'; doc.appendChild(a); }
+    }
+    if ((e.boost_pasos || []).length) {
+      titulo(doc, 'Experian Boost', 'Gratis: suma a tu Experian los pagos que ya haces cada mes.');
+      doc.appendChild(pasos(e.boost_pasos));
+    }
+    if (e.tarjeta) { titulo(doc, 'Tu tarjeta actual'); doc.appendChild(n('p', 'pc-tx pc-caja', e.tarjeta)); }
+    if ((e.si || []).length || (e.no || []).length) {
+      titulo(doc, 'Lo que sí y lo que NO');
+      doc.appendChild(n('div', 'pc-sino', null, [
+        n('div', 'si', null, [n('b', null, 'Sí'), n('ul', null, null, (e.si || []).map(function (x) { return n('li', null, x); }))]),
+        n('div', 'no', null, [n('b', null, 'NO'), n('ul', null, null, (e.no || []).map(function (x) { return n('li', null, x); }))])
+      ]));
+    }
+    if (e.resumen) { titulo(doc, 'En resumen'); doc.appendChild(n('div', 'pc-sig', null, [n('span', 'pc-k', 'Tu plan'), e.resumen])); }
   }
 })();

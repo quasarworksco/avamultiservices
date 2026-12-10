@@ -54,6 +54,7 @@
         var v = p[k]; if (!v) return;
         (separar ? (typeof separar === 'function' ? separar(String(v)) : String(v).split(separar)) : [String(v)]).forEach(function (x) {
           x = x.replace(/\s+/g, ' ').trim(); if (!x || /^[—–-]+$/.test(x)) return;
+          x = x.replace(/\b(\d{5})-?\d{4}\b/, '$1');
           var key = norm(x); if (!key) return;
           var e = mapa[key] = mapa[key] || { valor: x, buros: [] };
           if (e.buros.indexOf(b) === -1) e.buros.push(b);
@@ -64,7 +65,7 @@
   }
   // Las direcciones llegan unidas con comas: cada una termina en «TX 75001»
   function partirDirecciones(t) {
-    var out = [], re = /\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b/g, m, ini = 0;
+    var out = [], re = /\b[A-Z]{2}\s+\d{5}(?:-?\d{4})?\b/g, m, ini = 0;
     while ((m = re.exec(t))) { out.push(t.slice(ini, m.index + m[0].length).replace(/^[\s,]+/, '')); ini = m.index + m[0].length; }
     var resto = t.slice(ini).replace(/^[\s,]+/, '').trim();
     if (resto) { if (out.length) out[out.length - 1] += ', ' + resto; else out.push(resto); }
@@ -81,9 +82,10 @@
     var principal = nombres[0] ? nombres[0].valor : '';
     var errNom = nombres.slice(1);
     actual.sort(function (a, b) { return b.buros.length - a.buros.length; });
-    var dirOk = actual[0] && actual[0].buros.length === total ? norm(actual[0].valor) : '';
+    // La dirección actual correcta es la que reportan más burós (si al menos 2 coinciden o solo hay una)
+    var dirOk = actual[0] && (actual[0].buros.length >= 2 || actual.length === 1) ? norm(actual[0].valor) : '';
     var errDir = dirs.filter(function (d) { return norm(d.valor) !== dirOk; });
-    return { nombre_correcto: principal, nombres: errNom, direcciones: errDir };
+    return { nombre_correcto: principal, direccion_correcta: dirOk ? actual[0].valor : '', nombres: errNom, direcciones: errDir };
   }
 
   function positivoDe(rep) {
@@ -163,17 +165,34 @@
         if (prev) bs.forEach(function (b) { if (prev.buros.indexOf(b) === -1) prev.buros.push(b); });
         else out.eliminadas.push({ cuenta: e.cuenta, buros: bs, balance: 0 });
       });
+      (crc.corregidas || []).forEach(function (e) {
+        if (!out.corregidas.some(function (x) { return parecido(x.cuenta, e.cuenta); })) out.corregidas.push({ cuenta: e.cuenta, buros: e.buros });
+      });
       (crc.consultas || []).forEach(function (q) { if (!ya['Q' + claveNombre({ nombre: q.empresa }) + '|' + q.buro]) out.consultas_eliminadas.push({ empresa: q.empresa, fecha: q.fecha || null, buro: q.buro }); });
       if (!antes && crc.puntajes_antes) out.antes.puntajes = crc.puntajes_antes;
     }
-    var det = !!(antes && antes.cuentas);
-    var negAntes = det ? negativasDe(antes) : [], negDesp = negativasDe(despues);
+    // «Antes» puede ser un reporte 3B completo o lo que se leyó del análisis anterior (PDF de AVA)
+    var det = !!(antes && (antes.cuentas || antes.negativas_lista));
+    var negAntes = !det ? [] : antes.cuentas ? negativasDe(antes) : antes.negativas_lista, negDesp = negativasDe(despues);
+    var consAntes = !det ? null : antes.cuentas ? (antes.consultas || []).length : (antes.consultas_lista && antes.consultas_lista.length ? antes.consultas_lista.length : antes.total_consultas);
     var regs = function (lista) { return lista.reduce(function (a, c) { return a + c.buros.length; }, 0); };
+    // Balance de lo eliminado: se busca la cuenta en el reporte o el análisis de antes aunque el nombre cambie
+    out.eliminadas.forEach(function (e) {
+      if (e.balance) return;
+      var m = negAntes.filter(function (c) { return parecido(c.cuenta, e.cuenta); })[0];
+      if (m) { e.balance = m.balance || 0; if (!e.acreedor_original && m.acreedor_original) e.acreedor_original = m.acreedor_original; }
+    });
+    var contadas = {};
     out.numeros = {
       eliminados: regs(out.eliminadas) + out.consultas_eliminadas.length + regs(out.personal_corregido),
       negativas_antes: det ? regs(negAntes) : null, negativas_despues: regs(negDesp),
       cuentas_antes: det ? negAntes.length : null, cuentas_despues: negDesp.length,
-      consultas_antes: det ? (antes.consultas || []).length : null, consultas_despues: (despues.consultas || []).length
+      consultas_antes: consAntes != null ? consAntes : null, consultas_despues: (despues.consultas || []).length,
+      // La deuda de una misma cuenta cuenta una sola vez aunque salga con dos nombres
+      deuda_eliminada: out.eliminadas.reduce(function (a, e) {
+        var m = negAntes.filter(function (c) { return parecido(c.cuenta, e.cuenta); })[0], k = m ? m.cuenta : e.cuenta;
+        if (contadas[k]) return a; contadas[k] = true; return a + (Number(e.balance) || 0);
+      }, 0)
     };
     var suben = BUROS.map(function (b) { var a = Number(out.antes.puntajes[b]), d = Number(out.despues.puntajes[b]); return a && d ? d - a : null; }).filter(function (x) { return x != null; });
     out.numeros.puntos = suben.length ? suben.reduce(function (a, x) { return a + x; }, 0) : null;
@@ -183,70 +202,178 @@
       out.inicio = { fecha: inicial.fecha_reporte || inicial.fecha || null, puntajes: inicial.puntajes,
         negativas: regs(negIni), cuentas: negIni.length, consultas: (inicial.consultas || []).length };
     }
+    out.errores_pendientes = erroresDe(despues);
     out.pendientes = negDesp;
     out.consultas_pendientes = consultasDe(despues);
     return out;
   }
 
   /* ---------- Resumen de la ronda de Credit Repair Cloud («Reimport Summary») ----------
-     Se lee por columnas: el nombre a la izquierda y el resultado debajo de cada buró. */
+     Cada cuenta o consulta es un bloque: el nombre arriba a la izquierda y debajo las filas «Account #»,
+     «Results (New Import)», «Re-import As»… con una columna por buró. En Credit Repair Cloud las columnas van
+     en este orden: Equifax, TransUnion y Experian (los logos son imágenes, no texto). */
   var BURO_TXT = { transunion: /trans\s*union/i, experian: /experian/i, equifax: /equifax/i };
   function buroTexto(t) { for (var b in BURO_TXT) if (BURO_TXT[b].test(t)) return b; return null; }
-  var ELIMINADO = /\b(deleted|removed|eliminad[oa]|borrad[oa])\b/i;
+  var COLS_CRC = ['equifax', 'transunion', 'experian'];
+  var ETIQUETAS_CRC = /^(Bureau|Account #|Status on Previous|Report|Action Taken|Dispute Reason|Results \(New Import\)|Re-import As|In|Dispute|Your Credit Scores|Credit Score Factor Updates|Summary of Changes|Deleted|Updated to Positive|Updated to Negative|Added)$/i;
   function leerCRC(L) {
     var texto = L.map(function (l) { return l.texto; }).join('\n');
-    var out = { eliminadas: [], consultas: [], puntajes_antes: null, puntajes_despues: null, lineas: L.length };
-    var cols = null, enConsultas = false;
-    L.forEach(function (l) {
-      var bs = l.segs.map(function (s) { return buroTexto(s.t); });
-      var soloBuros = bs.filter(Boolean).length >= 2 && l.segs.length <= 5;
-      if (soloBuros) { cols = l.segs.map(function (s, i) { return bs[i] ? { b: bs[i], x: s.x } : null; }).filter(Boolean); return; }
-      if (/inquir|consulta/i.test(l.texto) && l.segs.length <= 2) enConsultas = true;
-      if (/^(accounts?|cuentas?|negative|collections?|public records?)\b/i.test(l.segs[0].t) && l.segs.length <= 2) enConsultas = false;
-      if (!ELIMINADO.test(l.texto)) return;
-      var nombre = l.segs[0].t;
-      if (ELIMINADO.test(nombre) || buroTexto(nombre)) return;
-      var buros = [];
-      // En la misma línea: «Deleted» debajo de la columna de un buró, o el buró escrito al lado
-      l.segs.slice(1).forEach(function (s) {
-        if (!ELIMINADO.test(s.t)) return;
-        var b = buroTexto(s.t);
-        if (!b && cols && cols.length) { var m = cols[0]; cols.forEach(function (c) { if (Math.abs(c.x - s.x) < Math.abs(m.x - s.x)) m = c; }); b = m.b; }
-        if (b && buros.indexOf(b) === -1) buros.push(b);
-      });
-      if (!buros.length) { var b2 = buroTexto(l.texto); if (b2) buros.push(b2); }
-      if (!buros.length) return;
-      var esConsulta = enConsultas || /inquir/i.test(l.texto);
-      if (esConsulta) buros.forEach(function (b) { out.consultas.push({ empresa: nombre, buro: b, fecha: null }); });
-      else out.eliminadas.push({ cuenta: nombre, buros: buros });
+    var out = { eliminadas: [], consultas: [], corregidas: [], totales: null, lineas: L.length };
+    out.valido = /reimport|re-import|results \(new import\)|summary of changes/i.test(texto);
+    // Columnas: se toman de las filas con datos; los valores caen unos 15 puntos a la derecha del número de cuenta
+    var xs = [];
+    L.forEach(function (l) { if (/^(Account #|Results \(New Import\)|Re-import As|Dispute Reason)$/.test(l.segs[0].t)) l.segs.slice(1).forEach(function (s) { xs.push(s.x); }); });
+    xs.sort(function (a, b) { return a - b; });
+    var grupos = [];
+    xs.forEach(function (x) { var g = grupos[grupos.length - 1]; if (g && x - g.max < 40) { g.max = x; g.n++; } else grupos.push({ min: x, max: x, n: 1 }); });
+    var centros = grupos.map(function (g) { return (g.min + g.max) / 2; });
+    if (centros.length !== 3) centros = [191, 319, 448];
+    function col(x) {
+      var m = 0; for (var i = 1; i < 3; i++) if (Math.abs(x - centros[i]) < Math.abs(x - centros[m])) m = i;
+      return COLS_CRC[m];
+    }
+    var item = null;
+    function cerrar() {
+      if (!item) return;
+      var bs = Object.keys(item.res).filter(function (b) { return /deleted|removed/i.test(item.res[b]); });
+      var pos = Object.keys(item.res).filter(function (b) { return /positive|repaired|updated/i.test(item.res[b]) && !/negative/i.test(item.res[b]); });
+      var esConsulta = Object.keys(item.cuenta).some(function (b) { return /^inquiry$/i.test(item.cuenta[b]); });
+      if (bs.length) {
+        if (esConsulta) bs.forEach(function (b) { out.consultas.push({ empresa: item.nombre, buro: b, fecha: null }); });
+        else out.eliminadas.push({ cuenta: item.nombre, buros: bs });
+      }
+      if (pos.length && !esConsulta) out.corregidas.push({ cuenta: item.nombre, buros: pos });
+      item = null;
+    }
+    L.forEach(function (l, i) {
+      var s0 = l.segs[0].t;
+      // Totales de la primera página: la fila de números va encima de «Deleted | Updated to Positive | …»
+      if (/^Deleted$/.test(s0) && l.segs.length >= 3 && /Updated to Positive/.test(l.texto) && L[i - 1]) {
+        var nums = L[i - 1].segs.map(function (s) { return Number(s.t); });
+        if (nums.every(function (x) { return !isNaN(x); })) out.totales = { eliminados: nums[0], positivos: nums[1], negativos: nums[2], nuevos: nums[3] };
+        return;
+      }
+      // Nombre de un bloque: una sola palabra o frase a la izquierda que no es etiqueta
+      if (l.segs.length === 1 && l.segs[0].x < 70 && !ETIQUETAS_CRC.test(s0) && L[i + 1] && /^Bureau$/.test(L[i + 1].segs[0].t)) { cerrar(); item = { nombre: s0, cuenta: {}, res: {} }; return; }
+      if (!item) return;
+      if (s0 === 'Account #') l.segs.slice(1).forEach(function (s) { var b = col(s.x); if (b) item.cuenta[b] = s.t; });
+      if (s0 === 'Results (New Import)' || s0 === 'Re-import As') l.segs.slice(1).forEach(function (s) { var b = col(s.x); if (b && !item.res[b]) item.res[b] = s.t; });
     });
-    out.valido = /reimport|credit\s*repair\s*cloud|creditrepaircloud/i.test(texto);
+    cerrar();
+    if (!out.eliminadas.length && !out.consultas.length) {
+      // Otro formato: cualquier línea con «Deleted» y el buró escrito
+      L.forEach(function (l) {
+        if (!/\bdeleted\b/i.test(l.texto) || ETIQUETAS_CRC.test(l.segs[0].t)) return;
+        var b = buroTexto(l.texto); if (b) out.eliminadas.push({ cuenta: l.segs[0].t, buros: [b] });
+      });
+    }
     return out;
   }
 
-  /* ---------- Análisis anterior (PDF de AVA): los 3 puntajes de entonces ---------- */
+  /* ---------- Análisis anterior (el PDF de AVA): puntajes, cuentas negativas y consultas de entonces ---------- */
+  var MESES = { enero: 1, febrero: 2, marzo: 3, abril: 4, mayo: 5, junio: 6, julio: 7, agosto: 8, septiembre: 9, setiembre: 9, octubre: 10, noviembre: 11, diciembre: 12 };
+  function burosAbrev(t) {
+    var out = [];
+    if (/\bTU\b|trans\s*union/i.test(t)) out.push('transunion');
+    if (/\bEXP?\b|experian/i.test(t)) out.push('experian');
+    if (/\bEQF?\b|\bEFX\b|equifax/i.test(t)) out.push('equifax');
+    return out;
+  }
   function leerAnalisis(L) {
-    var p = {};
+    var texto = L.map(function (l) { return l.texto; }).join('\n');
+    var r = { puntajes: {}, fecha: null, negativas: [], consultas: [], puntajes_dudosos: false };
+    var fm = texto.match(/Fecha del reporte:\s*(\d{1,2}) de (\w+) de (\d{4})/i);
+    if (fm && MESES[fm[2].toLowerCase()]) r.fecha = fm[3] + '-' + ('0' + MESES[fm[2].toLowerCase()]).slice(-2) + '-' + ('0' + fm[1]).slice(-2);
+    else { var f2 = texto.match(/\b(\d{1,2}\/\d{1,2}\/\d{4})\b/); if (f2) r.fecha = fechaISO(f2[1]); }
+    // Puntajes junto al nombre del buró
     L.forEach(function (l, i) {
       l.segs.forEach(function (s, j) {
-        var b = buroTexto(s.t); if (!b || p[b]) return;
+        var b = buroTexto(s.t); if (!b || r.puntajes[b] || /^(Fecha|Empresa|Buró)$/.test(s.t)) return;
         var cand = [];
         var m = s.t.match(/\b([3-8]\d{2})\b/); if (m) cand.push(m[1]);
         if (l.segs[j + 1]) { var m2 = l.segs[j + 1].t.match(/^([3-8]\d{2})$/); if (m2) cand.push(m2[1]); }
-        // El puntaje suele estar justo debajo del nombre del buró
-        [L[i + 1], L[i + 2]].forEach(function (n) {
-          if (!n) return;
-          n.segs.forEach(function (z) { var m3 = z.t.match(/^([3-8]\d{2})$/); if (m3 && Math.abs(z.x - s.x) < 60) cand.push(m3[1]); });
-        });
+        [L[i + 1], L[i + 2]].forEach(function (n) { if (n) n.segs.forEach(function (z) { var m3 = z.t.match(/^([3-8]\d{2})$/); if (m3 && Math.abs(z.x - s.x) < 60) cand.push(m3[1]); }); });
         var v = cand.map(Number).filter(function (x) { return x >= 300 && x <= 850; })[0];
-        if (v) p[b] = v;
+        if (v) r.puntajes[b] = v;
       });
     });
-    var fm = L.map(function (l) { return l.texto; }).join(' ').match(/\b(\d{1,2}\/\d{1,2}\/\d{4})\b/);
-    return { puntajes: p, fecha: fm ? fechaISO(fm[1]) : null, valido: Object.keys(p).length > 0 };
+    // Si los puntajes son una imagen, se toman de la frase «Con 591, 586 y 586…» (en orden TransUnion, Experian, Equifax)
+    if (Object.keys(r.puntajes).length < 3) {
+      var fr = texto.match(/\b([3-8]\d{2}),\s*([3-8]\d{2})\s*y\s*([3-8]\d{2})\b/);
+      if (fr) { r.puntajes = { transunion: Number(fr[1]), experian: Number(fr[2]), equifax: Number(fr[3]) }; r.puntajes_dudosos = true; }
+    }
+    // Tablas: «Cuenta | Tipo | $835 | TU, EXP, EQF» y «10/27/2026 | Empresa | TransUnion»
+    L.forEach(function (l) {
+      var t = l.segs.map(function (s) { return s.t; });
+      if (t.length >= 3 && /^\d{1,2}\/\d{1,2}\/\d{4}$/.test(t[0]) && buroTexto(t[t.length - 1])) { r.consultas.push({ fecha: fechaISO(t[0]), empresa: t.slice(1, -1).join(' '), buro: buroTexto(t[t.length - 1]) }); return; }
+      if (t.length >= 3 && /^\$[\d,]+(\.\d\d)?$/.test(t[t.length - 2]) && burosAbrev(t[t.length - 1]).length) {
+        r.negativas.push({ cuenta: t[0], acreedor_original: t.length > 3 ? t.slice(1, -2).join(' ') : '', balance: monto(t[t.length - 2]), buros: burosAbrev(t[t.length - 1]) });
+      }
+    });
+    var nc = texto.match(/Consultas[^:\n]*:\s*tienes\s+(\d+)/i);
+    r.total_consultas = r.consultas.length || (nc ? Number(nc[1]) : null);
+    r.valido = Object.keys(r.puntajes).length > 0 || r.negativas.length > 0;
+    return r;
+  }
+  // Une dos nombres de acreedor aunque estén escritos distinto («Fst Premier» y «Premier Bankcard»)
+  var COMUNES = /^(BANK|BANKCARD|CARD|CREDIT|FUNDING|LLC|INC|CORP|SERVICES|FINANCIAL|FIN|COLLECTION|COLLECTIONS|ACCOUNT|NA|N|A|THE|OF|AND|DE)$/;
+  function palabras(s) { return norm(s).split(' ').filter(function (w) { return w.length >= 4 && !COMUNES.test(w); }); }
+  function parecido(a, b) {
+    var pa = palabras(a), pb = palabras(b);
+    if (!pa.length || !pb.length) return norm(a).slice(0, 6) === norm(b).slice(0, 6);
+    return pa.some(function (w) { return pb.some(function (z) { return z.indexOf(w) === 0 || w.indexOf(z) === 0; }); });
   }
 
-  var api = { analisis: analisis, ronda: ronda, leerCRC: leerCRC, leerAnalisis: leerAnalisis, negativasDe: negativasDe, consultasDe: consultasDe, erroresDe: erroresDe, BUROS: BUROS };
+  /* ---------- Estrategia de tradelines (crédito positivo) ---------- */
+  function tarjetasDe(rep) {
+    return (rep.cuentas || []).filter(function (c) {
+      return !c.negativa && BUROS.some(function (b) { var d = c.buros[b]; return d && /open/i.test(d.estado || '') && monto(d.limite) > 0 && /revolv|credit card|line of credit|charge/i.test((c.seccion || '') + ' ' + (d.tipo || '')); });
+    }).map(function (c) {
+      var b = BUROS.filter(function (x) { return c.buros[x] && monto(c.buros[x].limite) > 0; })[0], d = c.buros[b];
+      var lim = monto(d.limite), sal = monto(d.saldo);
+      return { cuenta: c.nombre, limite: lim, saldo: sal, uso: lim ? Math.round(sal / lim * 100) : null, abierta: fechaISO(d.abierta) };
+    }).sort(function (a, b) { return b.limite - a.limite; });
+  }
+  function dinero(n) { return '$' + Math.round(Number(n) || 0).toLocaleString('en-US'); }
+  function tradelines(rep, opciones) {
+    opciones = opciones || {};
+    var p = rep.puntajes || {}, vals = BUROS.map(function (b) { return Number(p[b]) || 0; }).filter(Boolean);
+    var prom = vals.length ? Math.round(vals.reduce(function (a, x) { return a + x; }, 0) / vals.length) : null;
+    var neg = negativasDe(rep), pos = positivoDe(rep), tjs = tarjetasDe(rep), tj = tjs[0] || null;
+    var nom = { transunion: 'TransUnion', experian: 'Experian', equifax: 'Equifax' };
+    var situacion = 'Hoy tus puntajes son ' + BUROS.filter(function (b) { return p[b]; }).map(function (b) { return nom[b] + ' ' + p[b]; }).join(', ') + (prom ? ' (promedio ' + prom + ')' : '') + '. ' +
+      (neg.length ? 'En tu reporte quedan ' + neg.length + (neg.length === 1 ? ' cuenta negativa' : ' cuentas negativas') + ' que seguimos disputando. ' : 'Tu reporte ya no muestra cuentas negativas. ') +
+      (pos.abiertas ? 'Tienes ' + pos.abiertas + (pos.abiertas === 1 ? ' cuenta abierta al día' : ' cuentas abiertas al día') + (tj ? ', y tu tarjeta ' + tj.cuenta + ' usa el ' + tj.uso + '% de su límite' : '') + '. ' : 'Hoy no tienes cuentas abiertas al día. ') +
+      'Lo que más te va a ayudar ahora es sumar crédito positivo: cuentas al día que demuestren que pagas bien.';
+    var tarjeta = tj
+      ? 'Tu tarjeta ' + tj.cuenta + ' tiene un límite de ' + dinero(tj.limite) + ' y hoy debes ' + dinero(tj.saldo) + ' (' + tj.uso + '% de uso). ' +
+        (tj.uso > 30 ? 'Bájala a menos de ' + dinero(tj.limite * 0.3) + ' (30%) y, mejor todavía, a menos de ' + dinero(tj.limite * 0.1) + ' (10%). ' : 'Vas muy bien: mantenla por debajo del 10% para que sume el máximo. ') +
+        'Paga antes de la fecha de corte para que el balance que reporte sea bajo, úsala para una compra pequeña cada mes y págala completa. No la cierres: su antigüedad te suma puntos.'
+      : 'Si tienes una tarjeta, mantén su uso por debajo del 30% de tu límite (ideal 10%). Paga antes de la fecha de corte, úsala para una compra pequeña cada mes y págala completa. No la cierres: su antigüedad te suma puntos.';
+    return {
+      situacion: situacion,
+      orden: [
+        { cuando: 'Semana 1', que: 'Activar Experian Boost', texto: 'Suma a tu reporte de Experian los pagos que ya haces: luz, agua, celular, internet y streaming. Es gratis.' },
+        { cuando: 'Semana 1 a 2', que: 'Entrar como usuario autorizado', texto: 'Una persona de confianza te agrega a su tarjeta y su buen historial empieza a sumar en tu reporte.' },
+        { cuando: 'Mes 1', que: 'Abrir CreditStrong (Plan Installment)', texto: 'Una cuenta a plazos que reporta tus pagos a tiempo a los 3 burós cada mes.' },
+        { cuando: '30 a 90 días', que: 'Dejar que todo reporte', texto: 'Mantén tus pagos al día y el uso de tus tarjetas bajo. En este tiempo las cuentas nuevas empiezan a verse en tu puntaje.' }
+      ],
+      au_requisitos: ['Que sea de una persona de confianza (familiar o amigo cercano)', 'Tarjeta con 2 años o más de antigüedad', 'Sin ningún pago atrasado', 'Uso por debajo del 30% de su límite (ideal 10%)', 'Límite de $3,000 o más, mientras más alto mejor', 'Que la tarjeta reporte a los usuarios autorizados en los 3 burós', 'No necesitas usar la tarjeta ni tenerla contigo'],
+      creditstrong_link: opciones.link_creditstrong || '',
+      creditstrong_pasos: ['Entra con el enlace de abajo', 'Elige el plan Installment', 'Crea tu cuenta con tus datos', 'Elige el pago mensual que puedas cubrir sin problema', 'Activa el pago automático', 'Paga siempre a tiempo: cada pago suma en los 3 burós'],
+      boost_pasos: ['Entra a experian.com/boost', 'Crea tu cuenta gratis', 'Conecta la cuenta de banco donde pagas tus bills', 'Elige los pagos que quieres sumar: luz, agua, celular, internet, streaming o renta', 'Confirma y revisa tu nuevo puntaje de Experian'],
+      tarjeta: tarjeta,
+      si: ['Paga todo a tiempo, siempre', 'Mantén tus tarjetas por debajo del 30% de uso (ideal 10%)', 'Revisa tu avance con nosotros cada ronda', 'Mándanos foto de las cartas que te lleguen de los burós'],
+      no: ['No pidas crédito nuevo sin consultarnos: cada solicitud deja una consulta', 'No cierres tus tarjetas viejas', 'No pagues ni negocies cuentas en colección sin hablar con nosotros', 'No te atrases ni un día en CreditStrong ni en tus tarjetas'],
+      resumen: 'Mientras nosotros limpiamos tu reporte ronda tras ronda, tú vas construyendo crédito positivo con estos pasos. Las dos cosas juntas son las que hacen que tu puntaje suba más rápido.'
+    };
+  }
+
+  // El análisis anterior convertido en un «reporte de antes» para comparar
+  function antesDeAnalisis(an) {
+    return { puntajes: an.puntajes || {}, fecha_reporte: an.fecha || null, negativas_lista: an.negativas || [], consultas_lista: an.consultas || [], total_consultas: an.total_consultas };
+  }
+  var api = { antesDeAnalisis: antesDeAnalisis, parecido: parecido, tradelines: tradelines, tarjetasDe: tarjetasDe, analisis: analisis, ronda: ronda, leerCRC: leerCRC, leerAnalisis: leerAnalisis, negativasDe: negativasDe, consultasDe: consultasDe, erroresDe: erroresDe, BUROS: BUROS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.AVA_CREDITO = api;
 })(this);
