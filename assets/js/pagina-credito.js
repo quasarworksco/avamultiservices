@@ -1,0 +1,182 @@
+/* AVA Multiservices — Página de crédito del cliente (análisis inicial o resultados de la ronda) con enlace privado */
+(function () {
+  'use strict';
+  var API = 'https://szmkcwtkorsndvmxywai.supabase.co/rest/v1/rpc/';
+  var KEY = 'sb_publishable_Ri5Pcd0a9dphA8W5qJ2YvQ_veqm7I26';
+  var $ = function (id) { return document.getElementById(id); };
+  var qs = new URLSearchParams(location.search);
+  var token = qs.get('t') || '';
+  var BUROS = [['transunion', 'TransUnion', '#7a8a2a'], ['experian', 'Experian', '#2e78a6'], ['equifax', 'Equifax', '#9a5b23']];
+  var B = {}; BUROS.forEach(function (b) { B[b[0]] = b; });
+  var NIVELES = [[300, 579, 'Muy bajo', '#c8553d'], [580, 669, 'Regular', '#e0a03a'], [670, 739, 'Bueno', '#a9b84a'], [740, 799, 'Muy bueno', '#7fb069'], [800, 850, 'Excelente', '#2f8f5b']];
+  function nivel(p) { return NIVELES.filter(function (n) { return p >= n[0] && p <= n[1]; })[0] || null; }
+  var dinero = function (n) { return Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }); };
+  var fecha = function (v) { return v ? new Date(String(v).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-US', { day: 'numeric', month: 'long', year: 'numeric' }) : ''; };
+  var fechaC = function (v) { return v ? new Date(String(v).slice(0, 10) + 'T12:00:00').toLocaleDateString('es-US', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; };
+
+  function rpc(nombre, cuerpo) {
+    return fetch(API + nombre, { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) }).then(function (r) { return r.json(); });
+  }
+  function n(tag, cls, texto, hijos) {
+    var e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto;
+    (hijos || []).forEach(function (h) { if (h) e.appendChild(typeof h === 'string' ? document.createTextNode(h) : h); }); return e;
+  }
+  function chips(bs) {
+    return n('span', 'pc-b', null, (bs || []).filter(function (b) { return B[b]; }).map(function (b) { var s = n('span', null, B[b][1]); s.style.setProperty('--c', B[b][2]); return s; }));
+  }
+  function titulo(doc, t, sub) { doc.appendChild(n('h2', null, t)); if (sub) doc.appendChild(n('p', 'pc-sub', sub)); }
+  function noValido() { $('cargando').textContent = 'Esta página no existe, fue anulada o el enlace está incompleto. Escríbenos a AVA Multiservices.'; }
+  if (!/^[0-9a-f-]{36}$/i.test(token)) { noValido(); return; }
+
+  // Puntaje con su barra (300 a 850) y lo que significa
+  function tarjetaPuntaje(b, actual, antes) {
+    var div = n('div', 'pc-p'), nv = actual ? nivel(actual) : null;
+    div.appendChild(n('small', null, b[1]));
+    if (antes && actual) div.appendChild(n('div', 'pc-ant', null, ['Antes ', n('s', null, String(antes))]));
+    div.appendChild(n('b', null, actual ? String(actual) : '—'));
+    if (antes && actual && actual !== antes) { var d = actual - antes; div.appendChild(n('span', 'pc-sube' + (d < 0 ? ' baja' : ''), (d > 0 ? '+' : '') + d + ' pts')); }
+    if (actual) {
+      var barra = n('div', 'pc-barra'), i = n('i'); i.style.left = Math.max(0, Math.min(100, (actual - 300) / 550 * 100)) + '%'; barra.appendChild(i); div.appendChild(barra);
+      if (nv) { var s = n('span', 'pc-nivel', nv[2]); s.style.color = nv[3]; div.appendChild(s); }
+    }
+    return div;
+  }
+  function leyenda() {
+    return n('div', 'pc-niveles', null, NIVELES.map(function (x) { var s = n('span', null, x[2] + ' ' + x[0] + '–' + x[1]); s.style.setProperty('--c', x[3]); return s; }));
+  }
+  function significado(p) {
+    var vals = BUROS.map(function (b) { return Number(p[b[0]]) || 0; }).filter(Boolean);
+    if (!vals.length) return '';
+    var prom = Math.round(vals.reduce(function (a, x) { return a + x; }, 0) / vals.length), nv = nivel(prom);
+    var txt = {
+      'Muy bajo': 'Hoy es difícil que te aprueben un préstamo o una tarjeta, y si te aprueban es con intereses muy altos. La buena noticia: es donde más rápido se notan los cambios cuando limpiamos el reporte.',
+      'Regular': 'Hoy te aprueban con condiciones limitadas e intereses altos. Con un reporte limpio puedes pasar a «Bueno», donde ya consigues casa, carro y tarjetas con mejores tasas.',
+      'Bueno': 'Ya calificas para muchos créditos. Si limpiamos lo negativo, puedes llegar a «Muy bueno» y pagar menos intereses en todo.',
+      'Muy bueno': 'Tienes un crédito fuerte. Cuidando los detalles que quedan puedes llegar a «Excelente» y conseguir las mejores tasas.',
+      'Excelente': 'Tu crédito está en el nivel más alto. Ahora el objetivo es mantenerlo.'
+    }[nv ? nv[2] : ''];
+    return 'Tu promedio es ' + prom + ' (' + (nv ? nv[2] : '') + '). ' + (txt || '');
+  }
+  function lista(items, fmt, cls) { return n('div', 'pc-items', null, items.map(function (x) { var f = fmt(x); return n('div', 'pc-i' + (cls ? ' ' + cls : ''), null, [n('span', null, null, [f[0], f[1] ? n('small', null, f[1]) : null]), f[2]]); })); }
+  // Listas largas: se ven las primeras y un botón muestra el resto
+  function plegable(nodo, max) {
+    var hijos = Array.prototype.slice.call(nodo.children);
+    if (hijos.length <= max) return nodo;
+    hijos.slice(max).forEach(function (h) { h.hidden = true; });
+    var wrap = n('div', null, null, [nodo]);
+    var b = n('button', 'btn btn-ghost btn-sm pc-mas', 'Ver las ' + hijos.length); b.type = 'button';
+    b.onclick = function () { hijos.forEach(function (h) { h.hidden = false; }); b.remove(); };
+    wrap.appendChild(b); return wrap;
+  }
+
+  rpc('ver_pagina_credito', { p_token: token }).then(function (q) {
+    if (!q || !q.datos) { noValido(); return; }
+    if (!qs.get('equipo')) rpc('pagina_credito_vista', { p_token: token }).catch(function () { /* sin conexión */ });
+    var d = q.datos, doc = $('doc'), ronda = q.tipo === 'ronda';
+    document.title = (ronda ? 'Resultados de tu ronda' : 'Tu análisis de crédito') + ' · AVA Multiservices';
+    $('marca').innerHTML = ronda ? 'Resultados<br>de tu ronda' : 'Análisis<br>de crédito';
+    var logo = document.createElement('img'); logo.src = '../assets/img/logo.svg'; logo.alt = 'AVA Multiservices';
+    doc.appendChild(n('div', 'pc-top', null, [logo, n('div', 'pc-n', null, [n('span', 'pc-k', ronda ? 'Ronda ' + (q.ronda || '') : 'Análisis de crédito'), n('b', null, q.cliente), n('span', null, fecha(q.fecha))])]));
+    if (d.mensaje) doc.appendChild(n('p', 'pc-hola', d.mensaje));
+    if (ronda) pintarRonda(doc, d, q); else pintarAnalisis(doc, d);
+    var tel = String(q.telefono || '').replace(/\D/g, ''); if (tel.length === 10) tel = '1' + tel;
+    if (tel) { $('pregunta').href = 'https://wa.me/' + tel + '?text=' + encodeURIComponent(ronda ? 'Hola, ya vi los resultados de mi ronda.' : 'Hola, ya vi mi análisis de crédito y tengo una pregunta.'); $('pregunta').hidden = false; }
+    $('cargando').hidden = true; doc.hidden = false; $('acciones').hidden = false;
+  }).catch(noValido);
+
+  /* ---------- Análisis inicial ---------- */
+  function pintarAnalisis(doc, d) {
+    var p = d.puntajes || {}, t = d.totales || {};
+    titulo(doc, 'Tus puntajes hoy', d.fecha_reporte ? 'Según tu reporte de los 3 burós del ' + fecha(d.fecha_reporte) + '.' : null);
+    doc.appendChild(n('div', 'pc-pts', null, BUROS.map(function (b) { return tarjetaPuntaje(b, p[b[0]]); })));
+    doc.appendChild(leyenda());
+    var sig = significado(p); if (sig) doc.appendChild(n('p', 'pc-sub', sig)).style.marginTop = '12px';
+
+    titulo(doc, 'Lo que encontramos', 'Esto es lo que hoy le resta puntos a tu crédito.');
+    doc.appendChild(n('div', 'pc-num', null, [
+      n('div', null, null, [n('b', null, String(t.negativas || 0)), n('span', null, 'cuentas negativas')]),
+      t.balance ? n('div', null, null, [n('b', null, dinero(t.balance)), n('span', null, 'en balances negativos')]) : null,
+      n('div', null, null, [n('b', null, String(t.consultas || 0)), n('span', null, 'consultas (inquiries)')]),
+      n('div', null, null, [n('b', null, String(t.errores || 0)), n('span', null, 'errores de nombre y dirección')])
+    ]));
+
+    if ((d.negativas || []).length) {
+      titulo(doc, 'Cuentas negativas', 'Son las cuentas que más pesan en tu puntaje. Las vamos a trabajar con cada buró.');
+      var tb = n('table', 'pc-tabla');
+      tb.appendChild(n('tr', null, null, [n('th', null, 'Cuenta'), n('th', 'ocultar', 'Acreedor original'), n('th', 'der', 'Balance'), n('th', null, 'Burós')]));
+      d.negativas.forEach(function (c) {
+        tb.appendChild(n('tr', null, null, [n('td', null, null, [c.cuenta, n('small', null, [c.tipo, c.acreedor_original ? 'Original: ' + c.acreedor_original : ''].filter(Boolean).join(' · '))]),
+          n('td', 'ocultar', c.acreedor_original || '—'), n('td', 'der', c.balance ? dinero(c.balance) : '—'), n('td', null, null, [chips(c.buros)])]));
+      });
+      doc.appendChild(tb);
+    }
+    if ((d.consultas || []).length) {
+      titulo(doc, 'Consultas (inquiries)', 'Cada vez que una empresa revisa tu crédito queda una consulta que baja tu puntaje.');
+      doc.appendChild(plegable(lista(d.consultas, function (x) { return [x.empresa, fecha(x.fecha), chips([x.buro])]; }), 8));
+    }
+    var e = d.errores || {};
+    if ((e.nombres || []).length || (e.direcciones || []).length) {
+      titulo(doc, 'Errores en tu nombre y dirección', 'Los burós no tienen tus datos iguales. Los corregimos para que tu reporte quede limpio y las disputas avancen más rápido.');
+      if (e.nombre_correcto) doc.appendChild(n('p', 'pc-sub', null, ['Tu nombre correcto: ', n('b', null, e.nombre_correcto)]));
+      var errs = (e.nombres || []).map(function (x) { return { t: x.valor, s: 'Nombre', b: x.buros }; }).concat((e.direcciones || []).map(function (x) { return { t: x.valor, s: 'Dirección', b: x.buros }; }));
+      doc.appendChild(plegable(lista(errs, function (x) { return [x.t, x.s, chips(x.b)]; }), 8));
+    }
+    var pos = d.positivo || {};
+    if (pos.cuentas_al_dia || pos.anios || pos.utilizacion != null) {
+      titulo(doc, 'Lo positivo de tu reporte', 'Esto ya suma a tu favor y lo vamos a cuidar.');
+      doc.appendChild(n('div', 'pc-pos', null, [
+        pos.cuentas_al_dia ? n('div', null, null, [n('b', null, String(pos.cuentas_al_dia)), n('span', null, pos.cuentas_al_dia === 1 ? 'cuenta sin negativos' : 'cuentas sin negativos')]) : null,
+        pos.abiertas ? n('div', null, null, [n('b', null, String(pos.abiertas)), n('span', null, pos.abiertas === 1 ? 'cuenta abierta al día' : 'cuentas abiertas al día')]) : null,
+        pos.anios ? n('div', null, null, [n('b', null, pos.anios + (pos.anios === 1 ? ' año' : ' años')), n('span', null, 'de historial de crédito')]) : null,
+        pos.utilizacion != null ? n('div', null, null, [n('b', null, pos.utilizacion + '%'), n('span', null, pos.utilizacion <= 30 ? 'de uso de tus tarjetas: muy bien' : 'de uso de tus tarjetas: bajarlo a 30% suma puntos')]) : null
+      ]));
+    }
+    if ((d.plan || []).length) {
+      titulo(doc, 'Tu plan de trabajo', 'Así vamos a trabajar tu crédito, paso a paso.');
+      doc.appendChild(n('ol', 'pc-plan', null, d.plan.map(function (s) { return n('li', null, null, [n('b', null, s.titulo), s.texto ? n('span', null, s.texto) : null]); })));
+    }
+  }
+
+  /* ---------- Resultados de la ronda ---------- */
+  function pintarRonda(doc, d, q) {
+    var a = (d.antes || {}).puntajes || {}, p = (d.despues || {}).puntajes || {}, num = d.numeros || {};
+    titulo(doc, 'Tus puntajes', d.fecha_antes ? 'Del ' + fecha(d.fecha_antes) + ' al ' + fecha(d.fecha_despues) + '.' : (d.fecha_despues ? 'Reporte del ' + fecha(d.fecha_despues) + '.' : null));
+    doc.appendChild(n('div', 'pc-pts', null, BUROS.map(function (b) { return tarjetaPuntaje(b, p[b[0]], a[b[0]]); })));
+    doc.appendChild(leyenda());
+
+    titulo(doc, 'Tu ronda en números');
+    var cajas = [n('div', null, null, [n('b', null, String(num.eliminados || 0)), n('span', null, num.eliminados === 1 ? 'registro eliminado' : 'registros eliminados')])];
+    if (num.puntos != null && num.puntos > 0) cajas.push(n('div', null, null, [n('b', null, '+' + num.puntos), n('span', null, 'puntos en total')]));
+    cajas.push(n('div', 'claro', null, [n('b', null, (num.negativas_antes != null ? num.negativas_antes + ' → ' : '') + num.negativas_despues), n('span', null, 'cuentas negativas en los 3 burós')]));
+    cajas.push(n('div', 'claro', null, [n('b', null, (num.consultas_antes != null ? num.consultas_antes + ' → ' : '') + num.consultas_despues), n('span', null, 'consultas')]));
+    doc.appendChild(n('div', 'pc-num', null, cajas));
+
+    if (d.inicio && d.inicio.puntajes) {
+      var sube = BUROS.map(function (b) { var x = Number(d.inicio.puntajes[b[0]]), y = Number(p[b[0]]); return x && y ? y - x : null; }).filter(function (x) { return x != null; });
+      var tot = sube.reduce(function (s, x) { return s + x; }, 0);
+      if (sube.length && tot > 0) doc.appendChild(n('p', 'pc-sub', null, ['Desde que empezamos' + (d.inicio.fecha ? ' (' + fecha(d.inicio.fecha) + ')' : '') + ' tus puntajes subieron ', n('b', null, '+' + tot + ' puntos'), ' en total y pasaste de ' + d.inicio.negativas + ' a ' + num.negativas_despues + ' cuentas negativas en los 3 burós.'])).style.marginTop = '12px';
+    }
+
+    var elim = d.eliminadas || [], corr = d.corregidas || [], qe = d.consultas_eliminadas || [], pc = d.personal_corregido || [];
+    if (elim.length || corr.length) {
+      titulo(doc, 'Cuentas eliminadas', 'Estas cuentas negativas ya no aparecen en tu reporte.');
+      doc.appendChild(plegable(lista(elim.concat(corr.map(function (c) { return Object.assign({ al_dia: true }, c); })), function (x) { return [x.cuenta, x.al_dia ? 'Ya se reporta sin negativos' : (x.balance ? dinero(x.balance) + ' menos en negativos' : ''), chips(x.buros)]; }, 'ok'), 10));
+    }
+    if (qe.length) {
+      titulo(doc, 'Consultas eliminadas');
+      doc.appendChild(plegable(lista(qe, function (x) { return [x.empresa, fecha(x.fecha), chips([x.buro])]; }, 'ok'), 10));
+    }
+    if (pc.length) {
+      titulo(doc, 'Datos personales corregidos');
+      doc.appendChild(plegable(lista(pc, function (x) { return [x.valor, '', chips(x.buros)]; }, 'ok'), 8));
+    }
+    if (!elim.length && !corr.length && !qe.length && !pc.length) doc.appendChild(n('p', 'pc-sub', 'Los burós siguen revisando tus disputas. En la siguiente ronda insistimos con más fuerza.'));
+    var pend = d.pendientes || [];
+    titulo(doc, 'Lo que sigue');
+    if (d.siguiente) doc.appendChild(n('div', 'pc-sig', null, [n('span', 'pc-k', 'Siguiente ronda'), d.siguiente]));
+    if (pend.length) {
+      doc.appendChild(n('p', 'pc-sub', 'Cuentas que seguimos trabajando:')).style.marginTop = '14px';
+      doc.appendChild(plegable(lista(pend, function (x) { return [x.cuenta, '', chips(x.buros)]; }), 6));
+    } else if (!d.siguiente) doc.appendChild(n('div', 'pc-vacio', 'Tu reporte ya no muestra cuentas negativas.'));
+  }
+})();

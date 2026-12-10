@@ -2572,3 +2572,39 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .rp-aplicar:empty { display: none; }
 .rp-aplicar { margin-top: 12px; }
 @media (max-width: 640px) { .rp-fila { grid-template-columns: 1fr; gap: 6px; } .rp-head { flex-direction: column; } }
+
+/* Generador de páginas de crédito */
+.pc-hist { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; }
+.pc-hist summary { cursor: pointer; font-weight: 600; }
+.pc-rep { display: flex; flex-direction: column; gap: 1px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+.pc-rep:last-child { border-bottom: 0; }
+.pc-gen { display: flex; flex-direction: column; gap: 14px; }
+.pc-zona { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 16px; border: 2px dashed var(--line-strong, #d8d2c8); border-radius: 16px; text-align: center; cursor: pointer; background: var(--stone-50); }
+.pc-zona.on, .pc-zona:hover, .pc-zona:focus-visible { border-color: var(--ink); outline: none; }
+.pc-zona .muted { font-size: 12.5px; }
+.pc-docs { display: flex; flex-direction: column; gap: 6px; }
+.pc-doc { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--stone-50); font-size: 13px; }
+.pc-doc > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pc-doc.mal { background: #fbeae5; }
+.pc-vista { display: flex; flex-direction: column; gap: 12px; }
+.pc-nada { padding: 14px; border-radius: 12px; background: var(--stone-50); text-align: center; }
+.pc-fila { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; }
+.pc-fila > * { min-width: 0; }
+.pc-pts { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.pc-pts > small { flex-basis: 100%; }
+.pc-pts label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.pc-pts input { width: 92px; }
+.pc-pts2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pc-num { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.pc-num > div { padding: 10px 12px; border-radius: 12px; background: var(--stone-50); }
+.pc-num b { display: block; font-size: 20px; }
+.pc-num span { font-size: 12px; color: var(--muted); }
+.pc-lista { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.pc-it { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 10px; background: var(--stone-50); }
+.pc-it > span { min-width: 0; overflow-wrap: anywhere; }
+.pc-add { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; font-size: 13px; }
+.pc-add .input { width: auto; flex: 1 1 160px; }
+.pc-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
+.pc-tx textarea { width: 100%; }
+.pc-url { padding: 10px 12px; border-radius: 10px; background: var(--stone-50); font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .pc-pts2 { grid-template-columns: 1fr; } }
