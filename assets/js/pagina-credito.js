@@ -189,36 +189,71 @@
 
   /* ---------- Estrategia de tradelines ---------- */
   function pasos(lista) { return n('ol', 'pc-pasos', null, (lista || []).map(function (x) { return n('li', null, x); })); }
+  function boton(href, texto) {
+    if (!/^https?:\/\//i.test(href || '')) return null;
+    var a = n('a', 'btn btn-primary pc-cta', null, [n('span', 'btn-label', texto)]); a.href = href; a.target = '_blank'; a.rel = 'noopener'; return a;
+  }
+  function enlace(href, texto) {
+    if (!/^https?:\/\//i.test(href || '')) return null;
+    return n('div', 'pc-enlace', null, [n('span', 'pc-k', 'Enlace oficial de registro'), boton(href, texto), n('small', null, href)]);
+  }
+  function ul(cls, xs) { return n('ul', cls, null, (xs || []).filter(Boolean).map(function (x) { return n('li', null, x); })); }
+  function pilar(num, t, sub) { return n('div', 'pc-pilar', null, [n('span', 'pc-num1', String(num)), n('div', null, null, [n('h2', null, t), sub ? n('p', 'pc-sub', sub) : null])]); }
+  function ventajas(xs) { return n('div', 'pc-vent', null, xs.map(function (x) { return n('div', null, null, [n('b', null, x[0]), n('span', null, x[1])]); })); }
   function pintarEstrategia(doc, e) {
-    doc.appendChild(n('div', 'pc-sep', null, [n('span', 'pc-k', 'Estrategia de tradelines'), n('h2', null, 'Cómo vamos a construir tu crédito positivo')]));
-    if (e.situacion) { titulo(doc, 'Tu situación actual'); doc.appendChild(n('p', 'pc-tx', e.situacion)); }
+    var pn = String(e.nombre || '').split(/\s+/)[0] || '';
+    var sep = n('div', 'pc-sep', null, [n('span', 'pc-k', 'Estrategia de tradelines'), n('h2', null, 'Estrategia personalizada' + (e.nombre ? ' para ' + e.nombre : '')), (e.intro || (e.v ? '' : e.situacion)) ? n('p', null, e.intro || e.situacion) : null]);
+    doc.appendChild(sep);
+    // Situación crediticia actual
+    if (e.v) {
+      titulo(doc, 'Situación crediticia actual', (e.cuentas || []).length ? 'Diagnóstico de lo que queda en disputa y plan de reconstrucción' : 'Diagnóstico de su perfil y plan de reconstrucción');
+      var caja = n('div', 'pc-sit');
+      (e.cuentas || []).forEach(function (c) {
+        caja.appendChild(n('div', 'pc-alerta', null, [
+          n('div', 'pc-alerta-t', null, [n('b', null, c.cuenta), n('span', 'pc-badge', 'En disputa')]),
+          n('div', 'pc-datos', null, [n('div', null, null, [n('small', null, 'Estado'), c.estado]), n('div', null, null, [n('small', null, 'Acción'), 'En disputa']),
+            c.balance ? n('div', null, null, [n('small', null, 'Balance'), dinero(c.balance)]) : null, (c.buros || []).length ? n('div', null, null, [n('small', null, 'Burós'), chips(c.buros)]) : null])
+        ]));
+      });
+      caja.appendChild(n('div', 'pc-datos pc-datos2', null, [n('div', null, null, [n('small', null, 'Cuentas activas'), e.activas || '']), n('div', null, null, [n('small', null, 'Pronóstico'), e.pronostico || ''])]));
+      if (e.situacion) caja.appendChild(n('p', 'pc-tx', e.situacion));
+      doc.appendChild(caja);
+      if (e.oportunidad) doc.appendChild(n('div', 'pc-caja pc-op', null, [n('b', null, 'Oportunidad de reconstrucción'), n('p', null, e.oportunidad)]));
+    }
     if ((e.orden || []).length) {
-      titulo(doc, 'Orden recomendado', 'Hazlo en este orden para que cada paso sume.');
+      titulo(doc, 'Orden recomendado', 'Hágalo en este orden para que cada paso sume.');
       doc.appendChild(n('div', 'pc-linea', null, e.orden.filter(function (o) { return o.que || o.texto; }).map(function (o) {
         return n('div', 'pc-linea-i', null, [n('span', 'pc-cuando', o.cuando || ''), n('div', null, null, [n('b', null, o.que || ''), o.texto ? n('p', null, o.texto) : null])]);
       })));
     }
-    if ((e.au_requisitos || []).length) {
-      titulo(doc, 'Usuario autorizado', 'Una persona de confianza te agrega como usuario autorizado en su tarjeta y su buen historial suma en tu reporte. La tarjeta debe cumplir con esto:');
-      doc.appendChild(n('ul', 'pc-check', null, e.au_requisitos.map(function (x) { return n('li', null, x); })));
+    // 1 · Usuario Autorizado
+    doc.appendChild(pilar(1, 'Usuario Autorizado', 'Tradeline de usuario autorizado para heredar antigüedad y límite positivo'));
+    if (e.au_texto) doc.appendChild(n('p', 'pc-tx', e.au_texto));
+    if ((e.au_requisitos || []).length) doc.appendChild(n('div', 'pc-req', null, [n('span', 'pc-k', 'Requisitos clave del tradeline'), ul('pc-check', e.au_requisitos)]));
+    if (e.au_beneficio) doc.appendChild(n('div', 'pc-verde', null, [n('span', 'pc-k', 'Beneficio directo' + (pn ? ' para ' + pn : '')), n('p', null, e.au_beneficio)]));
+    if (e.au_link) doc.appendChild(n('div', 'pc-caja', null, [n('b', null, '¿Dónde adquirir un tradeline de Usuario Autorizado?'), n('p', null, 'Si no cuenta con un familiar o conocido que cumpla con estos requisitos, puede adquirir un tradeline de usuario autorizado de forma segura en:'), boton(e.au_link, 'Ver tradelines disponibles')]));
+    // 2 · CreditStrong
+    doc.appendChild(pilar(2, 'CreditStrong · Plan Installment', 'Préstamo de construcción de crédito a plazos (Credit Builder Loan)'));
+    if (e.cs_porque) doc.appendChild(n('div', 'pc-caja', null, [n('b', null, '¿Por qué el Plan Installment' + (pn ? ' para ' + pn : '') + '?'), n('p', null, e.cs_porque)]));
+    if (e.v) doc.appendChild(ventajas([['Préstamo Installment', 'Reporta un crédito a plazos con pagos fijos mensuales'], ['Reporta a los 3 burós', 'Equifax, Experian y TransUnion reciben cada mes su pago puntual'], ['Sin consulta dura', 'No requiere puntaje previo ni genera hard pull']]));
+    if ((e.creditstrong_pasos || []).length) { doc.appendChild(n('h3', 'pc-h3', 'Paso a paso para activar CreditStrong')); doc.appendChild(enlace(e.creditstrong_link, 'Abrir CreditStrong Installment')); doc.appendChild(pasos(e.creditstrong_pasos)); }
+    else if (e.creditstrong_link) doc.appendChild(enlace(e.creditstrong_link, 'Abrir CreditStrong Installment'));
+    if (e.cs_nota) doc.appendChild(n('p', 'pc-nota', e.cs_nota));
+    // 3 · Experian Boost
+    doc.appendChild(pilar(3, 'Experian Boost', 'Sume sus pagos de servicios, telecom y streaming a su reporte de Experian'));
+    if (e.boost_texto) doc.appendChild(n('p', 'pc-tx', e.boost_texto));
+    if (e.v) { doc.appendChild(n('h3', 'pc-h3', '¿Por qué Experian Boost' + (pn ? ' para ' + pn : '') + '?')); doc.appendChild(ventajas([['Impulso instantáneo', 'Puede subir su puntaje FICO® de Experian en minutos al conectar su banco'], ['100% gratuito', 'Sin costo, sin suscripción y sin consulta dura'], ['Aprovecha lo que ya paga', 'Convierte sus pagos de servicios y streaming en historial positivo']])); }
+    if ((e.boost_pasos || []).length) { doc.appendChild(n('h3', 'pc-h3', 'Paso a paso para activar Experian Boost')); doc.appendChild(enlace(e.boost_link, 'Activar Experian Boost')); doc.appendChild(pasos(e.boost_pasos)); }
+    if (e.boost_nota) doc.appendChild(n('p', 'pc-nota', null, [n('b', null, 'Importante: '), e.boost_nota]));
+    // La tarjeta que ya tiene
+    if (e.tarjeta) { titulo(doc, 'Cómo manejar su tarjeta actual'); doc.appendChild(n('p', 'pc-tx pc-caja', e.tarjeta)); }
+    var recs = e.recomendaciones || e.si || [];
+    if (recs.length) doc.appendChild(n('div', 'pc-recs', null, [n('span', 'pc-k', 'Recomendaciones cruciales' + (e.nombre ? ' para ' + e.nombre : '')), n('p', null, 'Pautas para blindar el proceso de reconstrucción crediticia:'), ul('pc-check', recs)]));
+    if ((e.no || []).length) doc.appendChild(n('div', 'pc-nobox', null, [n('b', null, 'Lo que NO debes hacer durante este proceso'), n('ul', null, null, e.no.map(function (x) { return n('li', null, x); }))]));
+    if (e.resumen) {
+      titulo(doc, 'Resumen estratégico' + (pn ? ' para ' + e.nombre : ''));
+      doc.appendChild(n('blockquote', 'pc-quote', '“' + e.resumen.replace(/^["“]|["”]$/g, '') + '”'));
+      if (e.cierre) doc.appendChild(n('p', 'pc-tx', e.cierre));
     }
-    if ((e.creditstrong_pasos || []).length || e.creditstrong_link) {
-      titulo(doc, 'CreditStrong · Plan Installment', 'Una cuenta a plazos que reporta tus pagos a tiempo a los 3 burós cada mes.');
-      doc.appendChild(pasos(e.creditstrong_pasos));
-      if (/^https?:\/\//i.test(e.creditstrong_link || '')) { var a = n('a', 'btn btn-primary pc-cta', null, [n('span', 'btn-label', 'Abrir CreditStrong')]); a.href = e.creditstrong_link; a.target = '_blank'; a.rel = 'noopener'; doc.appendChild(a); }
-    }
-    if ((e.boost_pasos || []).length) {
-      titulo(doc, 'Experian Boost', 'Gratis: suma a tu Experian los pagos que ya haces cada mes.');
-      doc.appendChild(pasos(e.boost_pasos));
-    }
-    if (e.tarjeta) { titulo(doc, 'Tu tarjeta actual'); doc.appendChild(n('p', 'pc-tx pc-caja', e.tarjeta)); }
-    if ((e.si || []).length || (e.no || []).length) {
-      titulo(doc, 'Lo que sí y lo que NO');
-      doc.appendChild(n('div', 'pc-sino', null, [
-        n('div', 'si', null, [n('b', null, 'Sí'), n('ul', null, null, (e.si || []).map(function (x) { return n('li', null, x); }))]),
-        n('div', 'no', null, [n('b', null, 'NO'), n('ul', null, null, (e.no || []).map(function (x) { return n('li', null, x); }))])
-      ]));
-    }
-    if (e.resumen) { titulo(doc, 'En resumen'); doc.appendChild(n('div', 'pc-sig', null, [n('span', 'pc-k', 'Tu plan'), e.resumen])); }
   }
 })();

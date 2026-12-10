@@ -93,6 +93,7 @@
     var r0 = await Promise.all([sb.from('clientes').select('nombre,apellidos,telefono').eq('id', k.cliente_id).single(), sb.from('ajustes').select('valor').eq('clave', 'negocio').maybeSingle()]);
     var cli = r0[0].data || {}, negocio = (r0[1].data && r0[1].data.valor) || {};
     var linkCS = negocio.link_creditstrong || '';
+    var nomCli = [cli.nombre, cli.apellidos].filter(Boolean).join(' ').trim();
     var docs = [], st = { tipo: null, ronda: rondaDelCaso(k), antesId: '', quitar: {} };
     var cuerpo = el('div', { class: 'pc-gen' });
     var archivo = el('input', { type: 'file', accept: 'application/pdf', multiple: true, hidden: true });
@@ -186,7 +187,7 @@
       // Con las tres cosas (reporte nuevo, resultados de la ronda y análisis anterior) va también la estrategia de tradelines
       var conEstrategia = st.estrategia != null ? st.estrategia : !!(tipo === 'ronda' && F.crc && F.an && F.subidos.length);
       // Lo que se editó de la estrategia no se pierde al cambiar otra opción
-      if (tipo === 'ronda' && conEstrategia) datos.estrategia = st.estr = st.estr || window.AVA_CREDITO.tradelines(F.nuevo, { link_creditstrong: linkCS });
+      if (tipo === 'ronda' && conEstrategia) datos.estrategia = st.estr = st.estr || window.AVA_CREDITO.tradelines(F.nuevo, { link_creditstrong: linkCS, nombre: nomCli });
       calc = { tipo: tipo, datos: datos, F: F, estrategia: conEstrategia };
       pintarVista();
     }
@@ -215,7 +216,7 @@
           st.estrategia = est.checked;
           if (!calc.edicion) { calcular(); return; }
           calc.estrategia = est.checked;
-          if (est.checked) calc.datos.estrategia = calc.guardada || window.AVA_CREDITO.tradelines(reportes[reportes.length - 1] || { puntajes: calc.datos.despues.puntajes }, { link_creditstrong: linkCS });
+          if (est.checked) calc.datos.estrategia = calc.guardada || window.AVA_CREDITO.tradelines(reportes[reportes.length - 1] || { puntajes: calc.datos.despues.puntajes }, { link_creditstrong: linkCS, nombre: nomCli });
           else { calc.guardada = calc.datos.estrategia; delete calc.datos.estrategia; }
           pintarVista();
         });
@@ -389,20 +390,41 @@
       function inp(k, ph) { var i = el('input', { class: 'input sm', placeholder: ph, maxlength: 200 }); i.value = o[k] || ''; i.addEventListener('input', function () { o[k] = i.value; }); return i; }
       return el('div', { class: 'pc-orden-i' }, [inp('cuando', 'Cuándo'), inp('que', 'Qué hacer'), inp('texto', 'Detalle')]);
     }));
-    var link = el('input', { class: 'input sm', type: 'url', placeholder: 'https://…', maxlength: 500 }); link.value = e.creditstrong_link || '';
-    link.addEventListener('input', function () { e.creditstrong_link = link.value.trim(); });
-    return el('div', { class: 'pc-estr' }, [el('b', { text: 'Estrategia de tradelines' }),
-      el('p', { class: 'muted', text: 'Se arma con su reporte nuevo. Revisa y ajusta lo que quieras: así lo verá el cliente.' }),
-      area('Situación actual', 'situacion', 4),
-      el('div', { class: 'fi-campo' }, [el('span', { text: 'Orden recomendado' }), orden]),
-      lineas('Usuario autorizado: requisitos', 'au_requisitos'),
-      el('label', { class: 'fi-campo' }, [el('span', { text: 'Tu enlace de CreditStrong (se guarda para las próximas)' }), link]),
-      lineas('CreditStrong (Plan Installment): paso a paso', 'creditstrong_pasos'),
-      lineas('Experian Boost: paso a paso', 'boost_pasos'),
-      area('Cómo manejar su tarjeta', 'tarjeta', 4),
-      lineas('Lo que sí debe hacer', 'si'),
-      lineas('Lo que NO debe hacer', 'no'),
-      area('Resumen final', 'resumen', 3)]);
+    function url(label, k) {
+      var i = el('input', { class: 'input sm', type: 'url', placeholder: 'https://…', maxlength: 500 }); i.value = e[k] || '';
+      i.addEventListener('input', function () { e[k] = i.value.trim(); });
+      return el('label', { class: 'fi-campo' }, [el('span', { text: label }), i]);
+    }
+    var partes = [el('b', { text: 'Estrategia de tradelines' }),
+      el('p', { class: 'muted', text: 'Se arma con su reporte nuevo. Revisa y ajusta lo que quieras: así lo verá el cliente.' })];
+    if (e.v) {
+      var cuentas = el('div', { class: 'pc-lista' });
+      (function pintarC() {
+        cuentas.innerHTML = '';
+        (e.cuentas || []).forEach(function (c, i) {
+          cuentas.appendChild(el('div', { class: 'pc-it' }, [el('span', { text: c.cuenta + ' · ' + c.estado }),
+            el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Quitar', onclick: function () { e.cuentas.splice(i, 1); pintarC(); } })]));
+        });
+        if (!(e.cuentas || []).length) cuentas.appendChild(el('p', { class: 'muted', text: 'Sin cuentas en disputa.' }));
+      })();
+      partes.push(area('Introducción', 'intro', 5),
+        el('div', { class: 'fi-campo' }, [el('span', { text: 'Cuentas en disputa (situación actual)' }), cuentas]),
+        area('Cuentas activas', 'activas', 1), area('Pronóstico', 'pronostico', 1),
+        area('Explicación de la situación', 'situacion', 3), area('Oportunidad de reconstrucción', 'oportunidad', 4));
+    } else partes.push(area('Situación actual', 'situacion', 4));
+    partes.push(el('div', { class: 'fi-campo' }, [el('span', { text: 'Orden recomendado' }), orden]));
+    if (e.v) partes.push(area('1 · Usuario Autorizado: texto', 'au_texto', 5));
+    partes.push(lineas('Usuario Autorizado: requisitos', 'au_requisitos'));
+    if (e.v) partes.push(area('Beneficio directo para el cliente', 'au_beneficio', 3), url('Dónde adquirir un tradeline (enlace)', 'au_link'), area('2 · CreditStrong: ¿por qué el Plan Installment?', 'cs_porque', 4));
+    partes.push(url('Tu enlace de CreditStrong (se guarda para las próximas)', 'creditstrong_link'), lineas('CreditStrong (Plan Installment): paso a paso', 'creditstrong_pasos'));
+    if (e.v) partes.push(area('CreditStrong: nota final', 'cs_nota', 2), area('3 · Experian Boost: texto', 'boost_texto', 4), url('Enlace de Experian Boost', 'boost_link'));
+    partes.push(lineas('Experian Boost: paso a paso', 'boost_pasos'));
+    if (e.v) partes.push(area('Experian Boost: nota importante', 'boost_nota', 2));
+    partes.push(area('Cómo manejar su tarjeta actual (vacío = no se muestra)', 'tarjeta', 4));
+    if (e.v) partes.push(lineas('Recomendaciones cruciales', 'recomendaciones')); else partes.push(lineas('Lo que sí debe hacer', 'si'));
+    partes.push(lineas('Lo que NO debe hacer', 'no'), area('Resumen estratégico', 'resumen', 4));
+    if (e.v) partes.push(area('Frase de cierre', 'cierre', 2));
+    return el('div', { class: 'pc-estr' }, partes);
   }
 
   /* ---------- Enviar el enlace ---------- */

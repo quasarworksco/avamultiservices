@@ -95,8 +95,46 @@
     .pc-pasos li { position: relative; counter-increment: p; padding: 11px 14px 11px 48px; border-radius: 12px; background: var(--stone-50); font-size: 14.5px; line-height: 1.45; }
     .pc-pasos li::before { content: counter(p); position: absolute; left: 12px; top: 9px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
     .pc-cta { margin-top: 12px; }
+    .pc-sep p { margin: 12px 0 0; font-size: 14.5px; line-height: 1.6; color: #f6f1ec; }
+    .pc-sit { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 18px; border: 1px solid var(--line); background: #fff; }
+    .pc-alerta { padding: 14px; border-radius: 14px; background: #fdf1ee; border: 1px solid #f3d6cd; }
+    .pc-alerta-t { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+    .pc-alerta-t b { font-size: 15px; }
+    .pc-badge { flex: none; padding: 3px 9px; border-radius: 999px; background: #b4472f; color: #fff; font-size: 11px; font-weight: 700; }
+    .pc-datos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; font-size: 14px; font-weight: 600; }
+    .pc-datos small { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+    .pc-datos2 { padding: 12px 14px; border-radius: 14px; background: var(--stone-50); }
+    .pc-sit .pc-tx { margin: 0; }
+    .pc-op { margin-top: 10px; } .pc-op p, .pc-caja p { margin: 6px 0 0; font-size: 14.5px; line-height: 1.6; }
+    .pc-caja > b { font-size: 15px; }
+    .pc-pilar { display: flex; gap: 14px; align-items: flex-start; margin: 40px 0 10px; padding-top: 22px; border-top: 1px solid var(--line); }
+    .pc-pilar h2 { margin: 0 0 4px; }
+    .pc-pilar .pc-sub { margin: 0; }
+    .pc-num1 { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: #fff; font-family: var(--font-serif); font-size: 22px; font-weight: 600; display: grid; place-items: center; }
+    .pc-h3 { margin: 20px 0 10px; font-size: 16px; font-weight: 700; }
+    .pc-req { margin: 14px 0; padding: 16px; border-radius: 16px; background: var(--stone-50); }
+    .pc-req .pc-k, .pc-recs .pc-k { margin-bottom: 10px; }
+    .pc-verde { margin: 14px 0; padding: 16px; border-radius: 16px; background: #eef8f1; border: 1px solid #cfe9d7; }
+    .pc-verde .pc-k { color: #15803d; } .pc-verde p { margin: 6px 0 0; font-size: 14.5px; line-height: 1.6; }
+    .pc-vent { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+    .pc-vent div { padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: #fff; }
+    .pc-vent b { display: block; font-size: 14.5px; margin-bottom: 4px; color: var(--accent); }
+    .pc-vent span { font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+    .pc-enlace { margin: 0 0 12px; padding: 14px 16px; border-radius: 16px; border: 1px dashed var(--accent); background: #fff; }
+    .pc-enlace .btn { margin: 8px 0 6px; }
+    .pc-enlace small { display: block; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+    .pc-nota { margin: 12px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.55; }
+    .pc-recs { margin: 40px 0 0; padding: 20px 18px; border-radius: 20px; background: var(--charcoal); color: #fff; }
+    .pc-recs .pc-k { color: #eadfd2; } .pc-recs p { margin: 0 0 12px; font-size: 14px; color: #d9d6d1; }
+    .pc-recs .pc-check li { color: #fff; }
+    .pc-nobox { margin: 14px 0 0; padding: 18px; border-radius: 18px; background: #fdf1ee; border: 1px solid #f3d6cd; }
+    .pc-nobox > b { display: block; margin-bottom: 10px; color: #b4472f; font-size: 15.5px; }
+    .pc-nobox ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    .pc-nobox li { position: relative; padding-left: 26px; font-size: 14.5px; line-height: 1.5; }
+    .pc-nobox li::before { content: "✕"; position: absolute; left: 0; top: 0; width: 18px; height: 18px; border-radius: 50%; background: #f6d5cc; color: #b4472f; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+    .pc-quote { margin: 0; padding: 18px 20px; border-radius: 18px; background: #eef8f1; border-left: 4px solid #15803d; font-family: var(--font-serif); font-size: 18px; line-height: 1.55; }
     @media (max-width: 560px) {
-      .pc-sino { grid-template-columns: 1fr; }
+      .pc-sino, .pc-vent { grid-template-columns: 1fr; }
       .pc-linea-i { grid-template-columns: 78px 1fr; gap: 10px; }
       .pc-linea::before { left: 42px; }
       .pc h2 { font-size: 23px; }
@@ -123,6 +161,6 @@
   </div>
 </div></main>
 <footer class="p-foot">AVA Multiservices · Dallas, Texas</footer>
-<script src="../assets/js/pagina-credito.js?v=20261210b"></script>
+<script src="../assets/js/pagina-credito.js?v=20261210c"></script>
 </body>
 </html>
