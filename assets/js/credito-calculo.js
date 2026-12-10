@@ -335,37 +335,102 @@
     }).sort(function (a, b) { return b.limite - a.limite; });
   }
   function dinero(n) { return '$' + Math.round(Number(n) || 0).toLocaleString('en-US'); }
+  var LINK_CS = 'https://www.creditstrong.com/options/?utm_medium=referral&utm_source=referral_rock&RR_WCID=97694BCE-AC63-4879-85D4-06DAE956272C&RR_WCID_TTL=396&REFERRALCODE=3INDIRATAGE00&utm_campaign=Refer+a+Friend';
+  function estadoNeg(c) {
+    var t = (c.estado || '') + ' ' + (c.tipo || '');
+    if (/charge/i.test(t)) return 'Chargeoff';
+    if (/collect/i.test(t)) return 'Colección';
+    if (/repos/i.test(t)) return 'Reposesión';
+    if (/late|delinq|past due|\b(30|60|90|120)\b/i.test(t)) return 'Pagos atrasados';
+    return 'Cuenta negativa';
+  }
+  function lista3(xs) { return xs.length <= 1 ? (xs[0] || '') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1]; }
+  // Estrategia de tradelines personalizada, con la estructura de la página de ejemplo (Maidelin)
   function tradelines(rep, opciones) {
     opciones = opciones || {};
-    var p = rep.puntajes || {}, vals = BUROS.map(function (b) { return Number(p[b]) || 0; }).filter(Boolean);
-    var prom = vals.length ? Math.round(vals.reduce(function (a, x) { return a + x; }, 0) / vals.length) : null;
+    var nombre = String(opciones.nombre || '').trim() || 'el cliente', pn = nombre.split(/\s+/)[0];
     var neg = negativasDe(rep), pos = positivoDe(rep), tjs = tarjetasDe(rep), tj = tjs[0] || null;
-    var nom = { transunion: 'TransUnion', experian: 'Experian', equifax: 'Equifax' };
-    var situacion = 'Hoy tus puntajes son ' + BUROS.filter(function (b) { return p[b]; }).map(function (b) { return nom[b] + ' ' + p[b]; }).join(', ') + (prom ? ' (promedio ' + prom + ')' : '') + '. ' +
-      (neg.length ? 'En tu reporte quedan ' + neg.length + (neg.length === 1 ? ' cuenta negativa' : ' cuentas negativas') + ' que seguimos disputando. ' : 'Tu reporte ya no muestra cuentas negativas. ') +
-      (pos.abiertas ? 'Tienes ' + pos.abiertas + (pos.abiertas === 1 ? ' cuenta abierta al día' : ' cuentas abiertas al día') + (tj ? ', y tu tarjeta ' + tj.cuenta + ' usa el ' + tj.uso + '% de su límite' : '') + '. ' : 'Hoy no tienes cuentas abiertas al día. ') +
-      'Lo que más te va a ayudar ahora es sumar crédito positivo: cuentas al día que demuestren que pagas bien.';
-    var tarjeta = tj
-      ? 'Tu tarjeta ' + tj.cuenta + ' tiene un límite de ' + dinero(tj.limite) + ' y hoy debes ' + dinero(tj.saldo) + ' (' + tj.uso + '% de uso). ' +
-        (tj.uso > 30 ? 'Bájala a menos de ' + dinero(tj.limite * 0.3) + ' (30%) y, mejor todavía, a menos de ' + dinero(tj.limite * 0.1) + ' (10%). ' : 'Vas muy bien: mantenla por debajo del 10% para que sume el máximo. ') +
-        'Paga antes de la fecha de corte para que el balance que reporte sea bajo, úsala para una compra pequeña cada mes y págala completa. No la cierres: su antigüedad te suma puntos.'
-      : 'Si tienes una tarjeta, mantén su uso por debajo del 30% de tu límite (ideal 10%). Paga antes de la fecha de corte, úsala para una compra pequeña cada mes y págala completa. No la cierres: su antigüedad te suma puntos.';
+    var act = pos.abiertas, n1 = neg.length === 1;
+    var cuentas = neg.map(function (c) { return { cuenta: c.cuenta, estado: estadoNeg(c), balance: c.balance || 0, buros: c.buros || [] }; });
+    var nombresNeg = lista3(cuentas.map(function (c) { return c.cuenta + (n1 ? ' (' + c.estado.toLowerCase() + ')' : ''); }));
+    var pilares = 'Usuario Autorizado, CreditStrong (Plan Installment) y Experian Boost';
+    var tjTxt = tj ? ', incluida su tarjeta ' + tj.cuenta : '';
+    var intro;
+    if (neg.length && !act) intro = 'Actualmente cuenta con ' + (n1 ? 'una única cuenta negativa, ' + nombresNeg + ', la cual se encuentra' : neg.length + ' cuentas negativas (' + nombresNeg + '), las cuales se encuentran') + ' en proceso de disputa. Una vez ' + (n1 ? 'eliminada' : 'eliminadas') + ', su perfil crediticio quedará sin cuentas abiertas. Para construir un historial sólido desde cero y optimizar su puntaje en un plazo de 30 a 90 días, le presentamos la siguiente estrategia: ' + pilares + ', sin recurrir a solicitudes directas de tarjetas de crédito que generen consultas duras.';
+    else if (neg.length) intro = 'Actualmente cuenta con ' + (n1 ? 'una cuenta negativa, ' + nombresNeg + ', la cual se encuentra' : neg.length + ' cuentas negativas (' + nombresNeg + '), las cuales se encuentran') + ' en proceso de disputa, y con ' + act + (act === 1 ? ' cuenta abierta al día' : ' cuentas abiertas al día') + tjTxt + '. Para fortalecer su historial y optimizar su puntaje en un plazo de 30 a 90 días, le presentamos la siguiente estrategia: ' + pilares + ', sin recurrir a solicitudes directas de tarjetas de crédito que generen consultas duras.';
+    else if (!act) intro = 'Su reporte ya no muestra cuentas negativas: su perfil está limpio, pero sin cuentas abiertas. Para construir un historial sólido desde cero y optimizar su puntaje en un plazo de 30 a 90 días, le presentamos la siguiente estrategia: ' + pilares + ', sin recurrir a solicitudes directas de tarjetas de crédito que generen consultas duras.';
+    else intro = 'Su reporte ya no muestra cuentas negativas y cuenta con ' + act + (act === 1 ? ' cuenta abierta al día' : ' cuentas abiertas al día') + tjTxt + '. Para seguir sumando historial positivo y llevar su puntaje al siguiente nivel en un plazo de 30 a 90 días, le presentamos la siguiente estrategia: ' + pilares + ', sin recurrir a solicitudes directas de tarjetas de crédito que generen consultas duras.';
+    var vacio = !act;
+    var situacion = neg.length
+      ? (n1 ? 'Esta cuenta se encuentra' : 'Estas cuentas se encuentran') + ' en proceso de disputa. ' + (vacio ? 'Al resolverse favorablemente y ser ' + (n1 ? 'eliminada' : 'eliminadas') + ', su perfil quedará completamente limpio pero sin ninguna cuenta abierta, por lo que es esencial construir historial positivo nuevo de inmediato.' : 'Al resolverse favorablemente, su perfil quedará limpio y con ' + act + (act === 1 ? ' cuenta activa' : ' cuentas activas') + ' al día. Es el momento ideal para sumar historial positivo nuevo.')
+      : (vacio ? 'Su reporte quedó limpio, pero sin ninguna cuenta abierta. Es esencial construir historial positivo nuevo de inmediato.' : 'Su reporte quedó limpio y con ' + act + (act === 1 ? ' cuenta activa' : ' cuentas activas') + ' al día. Ahora toca sumar antigüedad, límite y pagos puntuales para que el puntaje siga subiendo.');
+    var oportunidad = (vacio ? 'Al quedar sin cuentas, ' + pn + ' parte de un perfil limpio pero vacío.' : pn + ' tiene una base sobre la cual construir.') + ' La estrategia a continuación incorpora Usuario Autorizado (antigüedad y límite elevado de inmediato), CreditStrong (Plan Installment) (cuenta installment que reporta a los 3 burós) y Experian Boost (impulso inmediato y gratuito en Experian), para construir un historial sólido y diversificado sin consultas duras.';
+    var tieneInst = (rep.cuentas || []).some(function (c) { return !c.negativa && BUROS.some(function (b) { var d = c.buros[b]; return d && /open/i.test(d.estado || '') && /install/i.test((c.seccion || '') + ' ' + (d.tipo || '')); }); });
+    var tarjeta = '';
+    if (tj) tarjeta = 'Su tarjeta ' + tj.cuenta + ' tiene un límite de ' + dinero(tj.limite) + ' y hoy reporta un balance de ' + dinero(tj.saldo) + (tj.uso != null ? ' (' + tj.uso + '% de uso)' : '') + '. ' +
+      (tj.uso > 10 ? 'Bájela a menos de ' + dinero(tj.limite * 0.3) + ' (30%) y, mejor todavía, a menos de ' + dinero(tj.limite * 0.1) + ' (10%). ' : 'Va muy bien: manténgala por debajo del 10% para que sume el máximo. ') +
+      'Pague antes de la fecha de corte para que el balance que se reporte sea bajo, úsela para una compra pequeña cada mes y páguela completa. No la cierre: su antigüedad le suma puntos.';
+    var disputa = neg.length ? lista3(cuentas.map(function (c) { return c.cuenta; })) : '';
     return {
+      v: 2,
+      nombre: nombre,
+      intro: intro,
+      cuentas: cuentas,
+      activas: vacio ? (neg.length ? '0 (tras eliminación)' : '0') : String(act),
+      pronostico: neg.length ? 'Perfil limpio' : (vacio ? 'Listo para construir' : 'En crecimiento'),
       situacion: situacion,
+      oportunidad: oportunidad,
       orden: [
-        { cuando: 'Semana 1', que: 'Activar Experian Boost', texto: 'Suma a tu reporte de Experian los pagos que ya haces: luz, agua, celular, internet y streaming. Es gratis.' },
-        { cuando: 'Semana 1 a 2', que: 'Entrar como usuario autorizado', texto: 'Una persona de confianza te agrega a su tarjeta y su buen historial empieza a sumar en tu reporte.' },
-        { cuando: 'Mes 1', que: 'Abrir CreditStrong (Plan Installment)', texto: 'Una cuenta a plazos que reporta tus pagos a tiempo a los 3 burós cada mes.' },
-        { cuando: '30 a 90 días', que: 'Dejar que todo reporte', texto: 'Mantén tus pagos al día y el uso de tus tarjetas bajo. En este tiempo las cuentas nuevas empiezan a verse en tu puntaje.' }
+        { cuando: 'Semana 1', que: 'Activar Experian Boost', texto: 'Suma a su reporte de Experian los pagos que ya hace: luz, agua, celular, internet y streaming. Es gratis.' },
+        { cuando: 'Semana 1 a 2', que: 'Entrar como Usuario Autorizado', texto: 'Una persona de confianza le agrega a su tarjeta, o adquiere un tradeline verificado, y ese buen historial empieza a sumar en su reporte.' },
+        { cuando: 'Mes 1', que: 'Abrir CreditStrong (Plan Installment)', texto: 'Una cuenta a plazos que reporta sus pagos puntuales a los 3 burós cada mes.' },
+        { cuando: '30 a 90 días', que: 'Dejar que todo reporte', texto: 'Mantenga sus pagos al día y el uso de sus tarjetas bajo. En este tiempo las cuentas nuevas empiezan a verse en su puntaje.' }
       ],
-      au_requisitos: ['Que sea de una persona de confianza (familiar o amigo cercano)', 'Tarjeta con 2 años o más de antigüedad', 'Sin ningún pago atrasado', 'Uso por debajo del 30% de su límite (ideal 10%)', 'Límite de $3,000 o más, mientras más alto mejor', 'Que la tarjeta reporte a los usuarios autorizados en los 3 burós', 'No necesitas usar la tarjeta ni tenerla contigo'],
-      creditstrong_link: opciones.link_creditstrong || '',
-      creditstrong_pasos: ['Entra con el enlace de abajo', 'Elige el plan Installment', 'Crea tu cuenta con tus datos', 'Elige el pago mensual que puedas cubrir sin problema', 'Activa el pago automático', 'Paga siempre a tiempo: cada pago suma en los 3 burós'],
-      boost_pasos: ['Entra a experian.com/boost', 'Crea tu cuenta gratis', 'Conecta la cuenta de banco donde pagas tus bills', 'Elige los pagos que quieres sumar: luz, agua, celular, internet, streaming o renta', 'Confirma y revisa tu nuevo puntaje de Experian'],
+      au_texto: 'Solicite a una persona de confianza con excelente historial que le agregue como Usuario Autorizado en una línea establecida, o adquiera un tradeline verificado. ' +
+        (vacio ? 'Dado que ' + pn + ' no contará con ninguna cuenta abierta, este tradeline es la piedra angular de su reconstrucción: le transferirá de inmediato antigüedad sólida, límite alto y cero pagos tardíos a su historial en los 3 burós, creando la primera cuenta positiva de su perfil y elevando la edad promedio de sus cuentas sin necesidad de solicitar nuevas aprobaciones individuales.'
+          : 'Para ' + pn + ', este tradeline complementa ' + (tj ? 'su tarjeta ' + tj.cuenta : 'sus cuentas actuales') + ': le transferirá de inmediato antigüedad sólida, límite alto y cero pagos tardíos en los 3 burós, bajando su utilización total y elevando la edad promedio de sus cuentas sin necesidad de solicitar nuevas aprobaciones.'),
+      au_requisitos: ['NO debe ser titular AMEX (no reporta antigüedad original)', 'Antigüedad mínima recomendada: 3 a 5+ años', 'Límite de crédito alto: $5,000+', '100% pagos puntuales (cero atrasos históricos)', 'Utilización por debajo del 10%'],
+      au_beneficio: vacio
+        ? 'Al partir de un perfil sin cuentas, este tradeline es el primer registro positivo de su historial. Inyecta un impulso sustancial e inmediato a su puntaje: al sumar antigüedad y un límite elevado, crea la base sobre la que se construirá el resto de la estrategia.'
+        : 'Suma antigüedad y un límite elevado a su perfil desde el primer reporte. Al aumentar su crédito disponible, baja el porcentaje de uso total y refuerza la solidez de su reporte frente a los modelos de calificación.',
+      au_link: 'https://tradelineworks.com',
+      cs_porque: (vacio ? 'Al quedar sin cuentas abiertas, ' + pn + ' no contará con ninguna cuenta a su nombre. ' : (tieneInst ? '' : pn + ' hoy no tiene un préstamo a plazos activo. ')) +
+        'Agregar un préstamo Installment con CreditStrong aporta una nueva cuenta a su nombre que reportará pagos mensuales puntuales a los 3 burós principales durante 24 a 36 meses, acumulando historial positivo constante sin consulta de crédito dura (no hard pull).' + (tieneInst ? '' : ' Además suma la mezcla de crédito (installment) que los modelos premian.'),
+      creditstrong_link: opciones.link_creditstrong || LINK_CS,
+      creditstrong_pasos: [
+        'Acceda mediante el enlace oficial y seleccione el Plan Installment (Credit Builder Loan) que mejor se adapte a su presupuesto mensual.',
+        'Complete el registro con sus datos personales, sin consulta de crédito dura (hard pull).',
+        'Realice la apertura formal: el monto del préstamo se resguarda en una cuenta de ahorros asegurada por la FDIC mientras usted efectúa sus pagos mensuales.',
+        'Active AutoPay indispensablemente: así cada mes se paga automáticamente, sin retrasos.',
+        'La nueva cuenta installment comenzará a reportarse en su informe en 30 a 60 días, sumando puntos con cada pago registrado.'
+      ],
+      cs_nota: (vacio ? 'Al ser su primera cuenta a su nombre, ' : '') + 'CreditStrong construye historial installment en los 3 burós, complementando el impulso inmediato de Experian Boost y la antigüedad del Usuario Autorizado.',
+      boost_texto: 'Experian Boost es una herramienta gratuita de Experian que reconoce sus pagos puntuales de servicios (luz, agua, gas), telecomunicaciones y suscripciones de streaming que ya realiza mes a mes. Para ' + pn + ', es un primer paso inmediato y sin consulta de crédito dura que puede elevar su puntaje FICO® de Experian al instante, sin costo ni riesgo.',
+      boost_link: 'https://www.experian.com/consumer-products/boost.html',
+      boost_pasos: [
+        'Cree su cuenta gratuita en Experian Boost con sus datos personales, sin consulta de crédito dura.',
+        'Conecte de forma segura su cuenta bancaria: Experian identifica automáticamente los pagos elegibles de servicios, telecom y streaming.',
+        'Revise y confirme los pagos que desea sumar a su reporte: usted decide cuáles incluir.',
+        'El impulso se aplica al instante a su puntaje FICO® de Experian y queda reflejado en su reporte.',
+        'Mantenga sus pagos al día: cada nuevo pago puntual sigue sumando historial positivo mes tras mes.'
+      ],
+      boost_nota: 'Experian Boost impacta únicamente el reporte y puntaje de Experian (no Equifax ni TransUnion). Por eso se complementa con Usuario Autorizado y CreditStrong, que sí reportan a los 3 burós.',
       tarjeta: tarjeta,
-      si: ['Paga todo a tiempo, siempre', 'Mantén tus tarjetas por debajo del 30% de uso (ideal 10%)', 'Revisa tu avance con nosotros cada ronda', 'Mándanos foto de las cartas que te lleguen de los burós'],
-      no: ['No pidas crédito nuevo sin consultarnos: cada solicitud deja una consulta', 'No cierres tus tarjetas viejas', 'No pagues ni negocies cuentas en colección sin hablar con nosotros', 'No te atrases ni un día en CreditStrong ni en tus tarjetas'],
-      resumen: 'Mientras nosotros limpiamos tu reporte ronda tras ronda, tú vas construyendo crédito positivo con estos pasos. Las dos cosas juntas son las que hacen que tu puntaje suba más rápido.'
+      recomendaciones: [
+        'Active los pagos automáticos (AutoPay) sin excepción en CreditStrong (Plan Installment) y mantenga al día los pagos de servicios y streaming que alimentan Experian Boost.',
+        neg.length ? 'Dele seguimiento a la disputa de ' + disputa + ' hasta confirmar su eliminación definitiva del reporte en los 3 burós.' : (tj ? 'Mantenga su tarjeta ' + tj.cuenta + ' por debajo del 10% de uso y páguela completa cada mes.' : 'Revise su reporte con nosotros cada mes para confirmar que todo reporta bien.'),
+        'Cero pagos tardíos: un solo retraso de más de 30 días puede neutralizar los avances logrados con los nuevos tradelines.'
+      ],
+      no: [
+        'No solicites nuevas tarjetas de crédito por cuenta propia mientras ejecutas esta estrategia.',
+        'Evita totalmente las consultas duras (hard inquiry) innecesarias.',
+        neg.length ? 'No descuides el seguimiento de la disputa de ' + disputa + ' hasta su eliminación.' : 'No cierres tus tarjetas actuales: su antigüedad te suma puntos.',
+        'No te descuides de las fechas de vencimiento: mantén todo al día.',
+        'No acumules atrasos ni dejes vencer los pagos de servicios que alimentan Experian Boost.'
+      ],
+      resumen: (neg.length ? 'Actualmente cuenta con ' + (n1 ? 'una cuenta negativa, ' + disputa + ', en disputa' : neg.length + ' cuentas negativas en disputa') + (vacio ? '; al ser ' + (n1 ? 'eliminada' : 'eliminadas') + ', su perfil quedará sin cuentas abiertas.' : '.') : (vacio ? 'Su reporte quedó limpio, pero sin cuentas abiertas.' : 'Su reporte quedó limpio y con cuentas al día.')) +
+        ' La estrategia consiste en ' + (vacio ? 'reconstruir el historial desde cero' : 'fortalecer su historial') + ' mediante Usuario Autorizado (antigüedad y límite elevado de inmediato), abrir un CreditStrong Plan Installment que reporte a los 3 burós y sumar Experian Boost para un impulso instantáneo y gratuito, logrando que su perfil gane antigüedad, solidez y excelentes reportes mensuales sin arriesgar consultas duras.',
+      cierre: 'Esta combinación mantendrá su puntaje en trayectoria ascendente y consolidará un mix de crédito sólido y diversificado.'
     };
   }
 
