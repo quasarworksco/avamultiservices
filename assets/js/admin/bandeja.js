@@ -1026,14 +1026,11 @@
   /* ---------- Automatizaciones ---------- */
   var AUTOS = [
     ['fuera_horario', 'Respuesta fuera de horario', 'Se envía sola cuando alguien escribe fuera de tu horario o cuando la activas porque no puedes contestar.', []],
-    ['aviso_etapa', 'Aviso de cambio de etapa', 'Cuando mueves un caso de etapa, se prepara un aviso para el cliente.', ['nombre', 'servicio', 'etapa']],
-    ['recordatorio_documentos', 'Recordatorio de documentos', 'Si a un caso le faltan documentos de su lista (o lleva más de 3 días esperando), se prepara un recordatorio semanal con lo que falta.', ['nombre', 'servicio', 'faltan', 'link_portal']],
     ['recordatorio_pago', 'Recordatorio de pago', 'Antes del día de pago y el mismo día, con el enlace para pagar. Sale para facturas pendientes y cobros mensuales que no se cobran solos con tarjeta. Antes de enviarlo se revisa que siga sin pagar.', ['nombre', 'monto', 'concepto', 'cuando', 'fecha', 'link_pago', 'numero']],
     ['formulario_incompleto', 'Formulario incompleto', 'Si alguien envía el Formulario de Inicio sin SSN, ID o licencia, comprobante de domicilio o empleo, se le pide solo lo que falta con su enlace personal y te queda una tarea. Cuando lo completa, la tarea cambia a «Revisar documentos».', ['nombre', 'faltan', 'link_completar']],
     ['resumen_ronda', 'Aviso mensual de la ronda', 'Una vez al mes, a cada cliente de reparación de crédito con el caso abierto: en qué ronda va y qué estamos haciendo. Nunca promete resultados.', ['nombre', 'ronda', 'estado', 'mes']],
     ['baja', 'Confirmación de BAJA', 'Si alguien responde BAJA, STOP o «no me escriban», deja de recibir mensajes automáticos y se le confirma con este texto. Si responde ALTA, vuelve a recibirlos. Tú siempre puedes escribirle desde el chat si él te escribe.', []],
     ['recordatorio_cita', 'Recordatorio de cita', 'Un día antes de cada cita.', ['nombre', 'fecha', 'hora']],
-    ['resena', 'Pedir reseña de Google', 'Un día después de terminar un caso.', ['nombre', 'link_resena']],
     ['franchise_tax', 'Aviso de Franchise Tax', 'El 1 de abril, a los clientes con LLC.', ['nombre']],
     ['seguimiento', 'Seguimiento de prospectos', 'Si un prospecto deja de escribir o alguien llena un formulario y no se vuelve cliente, te creo una tarea esos días con este mensaje listo para copiar. Si vuelve a escribir, el conteo empieza de nuevo.', ['nombre', 'servicio']]
   ];

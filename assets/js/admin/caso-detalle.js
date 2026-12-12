@@ -90,7 +90,14 @@
         k.servicio === 'credito' ? el('a', { class: 'btn btn-ghost', href: '#/ficha/' + k.id, title: 'Ficha de observaciones del caso (uso interno)' }, [A.icon('i-file'), el('span', { text: 'Ficha del caso' })]) : null,
         el('a', { class: 'btn btn-ghost', href: '#/clientes/' + k.cliente_id }, [A.icon('i-users'), el('span', { text: 'Ficha del cliente' })]),
         el('button', { class: 'btn btn-dark', type: 'button', onclick: function () { A.editarCaso(k, null, recargar); } }, [A.icon('i-edit'), el('span', { text: 'Editar caso' })])
-      ])],
+      ]), A.puede('casos') ? el('button', { class: 'link-btn danger', type: 'button', style: 'margin-top:10px', text: 'Eliminar este caso (el cliente no lo tiene)', onclick: async function () {
+        if (!confirm('¿Eliminar el caso de ' + s.label + ' de ' + A.nombreDe(k.clientes || {}) + '? Se borran también sus tareas. Las facturas, pagos y documentos se quedan en la ficha del cliente.')) return;
+        var res = await sb.from('casos').delete().eq('id', k.id);
+        if (res.error) { A.toast('No se pudo eliminar el caso.', 'error'); return; }
+        A.toast('Caso eliminado.');
+        cambiado = true;
+        document.getElementById('d-close').click();
+      } }) : null],
       alCerrar: function () { if ((cambiado || recargando) && alCambiar) alCambiar(); },
       mantenerScroll: !!recargando
     });
