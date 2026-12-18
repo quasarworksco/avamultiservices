@@ -473,6 +473,7 @@
     } else if (o.pipeline === 'credito' && o.estado === 'perdida') {
       pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: async function () { await sb.from('oportunidades').update({ estado: 'abierta' }).eq('id', o.id); A.cerrarDrawer(); A.toast('Tarjeta reabierta.'); alCambiar(); } }, [A.icon('i-refresh'), el('span', { text: 'Reabrir' })]));
     }
+    pie.push(el('button', { class: 'btn btn-ghost danger', type: 'button', onclick: function () { eliminarTarjeta(o, alCambiar); } }, [A.icon('i-trash'), el('span', { text: 'Eliminar tarjeta' })]));
     pie.push(el('button', { class: 'btn btn-dark', type: 'button', onclick: async function () {
       var d = {};
       ['etapa', 'nombre', 'telefono', 'email', 'servicio', 'origen', 'aliado_id', 'objecion', 'asignado_a', 'notas'].forEach(function (k) { if (f[k]) d[k] = f[k].value.trim() || null; });
@@ -529,6 +530,21 @@
     });
   }
   function left(t, n) { return String(t).slice(0, n); }
+
+  function eliminarTarjeta(o, alCambiar) {
+    A.modal({
+      titulo: 'Eliminar la tarjeta de ' + (o.nombre || o.telefono || 'este contacto'), ok: 'Eliminar',
+      campos: [{ k: 'motivo', label: '¿Por qué?', type: 'select', full: true, value: 'duplicada', options: [
+        ['duplicada', 'Está repetida o se creó por error'],
+        ['no_cliente', 'No es cliente (familia, equipo, proveedor…): no volver a crear tarjetas de este número']] }],
+      extra: el('p', { class: 'muted', text: 'La tarjeta se borra y se cancelan sus mensajes pendientes. El cliente, sus casos, pagos y documentos no se tocan. Si eliges «No es cliente», su chat deja de crear tarjetas y no recibe promociones ni mensajes automáticos.' }),
+      guardar: async function (d, aviso) {
+        var r = await sb.rpc('eliminar_tarjeta', { tarjeta: o.id, no_es_cliente: d.motivo === 'no_cliente' });
+        if (r.error) { A.msg(aviso, 'No se pudo eliminar la tarjeta.'); return false; }
+        A.cerrarDrawer(); A.toast('Tarjeta eliminada.'); alCambiar();
+      }
+    });
+  }
 
   async function convertir(o, alCambiar) {
     var partes = String(o.nombre || '').trim().split(/\s+/);
@@ -782,7 +798,7 @@
           if (pipe === 'venta') { d.pipeline = 'venta'; d.servicio = 'credito'; d.etapa = 'conversando'; }
           else { d.pipeline = 'servicios'; d.etapa = d.servicio ? 'conversando' : 'lead'; }
           var r = await sb.from('oportunidades').insert(d);
-          if (r.error) { A.msg(aviso, 'No se pudo crear el lead.'); return false; }
+          if (r.error) { A.msg(aviso, /^Ya existe/.test(r.error.message || '') ? r.error.message : 'No se pudo crear el lead.'); return false; }
           A.toast('Lead creado en «' + nombreEtapa(d.pipeline, d.etapa) + '».'); alGuardar();
         }
       });

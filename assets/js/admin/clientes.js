@@ -43,6 +43,28 @@
     return d;
   }
 
+  async function unirDuplicado(c) {
+    A.limpiarClientes();
+    var lista = (await A.clientesBasicos()).filter(function (x) { return x.id !== c.id; });
+    var t10 = A.soloDigitos(c.telefono).slice(-10), nom = String(c.nombre || '').trim().split(/\s+/)[0].toLowerCase();
+    var parecido = function (x) { return (t10.length === 10 && A.soloDigitos(x.telefono).slice(-10) === t10) || (nom.length > 2 && String(x.nombre || '').toLowerCase().indexOf(nom) === 0); };
+    lista.sort(function (a, b) { return (parecido(b) ? 1 : 0) - (parecido(a) ? 1 : 0) || A.nombreDe(a).localeCompare(A.nombreDe(b)); });
+    A.modal({
+      titulo: 'Unir duplicado en ' + A.nombreDe(c), ok: 'Unir',
+      campos: [{ k: 'otro', label: 'Registro repetido que se va a juntar aquí', type: 'select', full: true, required: true,
+        options: [['', 'Elige…']].concat(lista.map(function (x) { return [x.id, A.nombreDe(x) + (x.telefono ? ' · ' + x.telefono : ' · sin teléfono') + (parecido(x) ? ' ⭐' : '')]; })) }],
+      extra: el('p', { class: 'muted', text: 'Se queda esta ficha. Del otro registro se pasan aquí sus casos, tarjetas, pagos, facturas, documentos, contratos, chats y notas, y luego se borra. Si tenía otro teléfono o correo, queda anotado en las notas. ⭐ = parecido.' }),
+      guardar: async function (d, aviso) {
+        if (!d.otro) { A.msg(aviso, 'Elige el registro repetido.'); return false; }
+        var otro = lista.find(function (x) { return x.id === d.otro; });
+        if (!confirm('¿Juntar «' + A.nombreDe(otro) + '» en «' + A.nombreDe(c) + '»? No se puede deshacer.')) return false;
+        var r = await sb.rpc('unir_clientes', { conservar: c.id, quitar: d.otro });
+        if (r.error) { A.msg(aviso, 'No se pudo unir: ' + (r.error.message || 'error')); return false; }
+        A.limpiarClientes(); A.toast('Clientes unidos.'); A.ir('clientes/' + c.id);
+      }
+    });
+  }
+
   A.nuevoCliente = async function (alCrear) {
     var campos = camposCliente(null, await A.listaClientes());
     campos.push({ k: 'notas', label: 'Notas', type: 'textarea', full: true, placeholder: 'Qué necesita, cómo te contactó…' });
@@ -50,12 +72,15 @@
       titulo: 'Nuevo cliente', ok: 'Crear cliente', campos: campos,
       guardar: async function (d, aviso) {
         var dup = await A.buscarDuplicado(d.email, d.telefono);
-        if (dup && !confirm('Ya existe un cliente con ese correo o teléfono: ' + A.nombreDe(dup) + '. ¿Crear otro de todas formas?')) {
+        if (dup && (A.soloDigitos(dup.telefono).slice(-10) === A.soloDigitos(d.telefono).slice(-10) && A.soloDigitos(d.telefono).length >= 10)) {
+          A.toast('Ya existe un cliente con ese teléfono: ' + A.nombreDe(dup) + '. Te abro su ficha.'); A.ir('clientes/' + dup.id); return true;
+        }
+        if (dup && !confirm('Ya existe un cliente con ese correo: ' + A.nombreDe(dup) + '. ¿Crear otro de todas formas?')) {
           A.ir('clientes/' + dup.id); return true;
         }
         var r = await sb.from('clientes').insert(limpiar(d)).select('id').single();
         A.limpiarClientes();
-        if (r.error) { A.msg(aviso, 'No se pudo crear el cliente. Revisa los datos.'); return false; }
+        if (r.error) { A.msg(aviso, /^Ya existe/.test(r.error.message || '') ? r.error.message : 'No se pudo crear el cliente. Revisa los datos.'); return false; }
         A.toast('Cliente creado.');
         if (alCrear) alCrear(r.data.id); else A.ir('clientes/' + r.data.id);
       }
@@ -69,7 +94,7 @@
       guardar: async function (d, aviso) {
         var r = await sb.from('clientes').update(limpiar(d)).eq('id', c.id).select('*').single();
         A.limpiarClientes();
-        if (r.error) { A.msg(aviso, 'No se pudo guardar.'); return false; }
+        if (r.error) { A.msg(aviso, /^Ya existe/.test(r.error.message || '') ? r.error.message + ' Si es la misma persona, usa «Unir duplicado» en su ficha.' : 'No se pudo guardar.'); return false; }
         A.toast('Datos guardados.');
         alGuardar(r.data);
       },
@@ -228,6 +253,7 @@
         el('button', { class: 'btn btn-ghost btn-sm', onclick: function () { editarCliente(c, function (n) { Object.assign(c, n); pintarFicha(cont, c); }); } }, [A.icon('i-edit'), el('span', { text: 'Editar' })]),
         A.puede('solicitudes') && A.nuevoCuestionario ? el('button', { class: 'btn btn-ghost btn-sm', title: 'Cuestionario de petición por matrimonio', onclick: function () { A.nuevoCuestionario({ cliente: c }); } }, [A.icon('i-passport'), el('span', { text: 'Cuestionario I-130' })]) : null,
         A.colocarEnFase && (A.puede('clientes') || A.puede('casos') || A.puede('mensajes')) ? el('button', { class: 'btn btn-ghost btn-sm', title: 'Ponerlo en un pipeline en la etapa, ronda y día en que va', onclick: function () { A.colocarEnFase({ clienteId: c.id }, recargar); } }, [A.icon('i-gauge'), el('span', { text: 'Colocar en fase' })]) : null,
+        A.puede('clientes') ? el('button', { class: 'btn btn-ghost btn-sm', title: 'Juntar en esta ficha otro registro de la misma persona', onclick: function () { unirDuplicado(c); } }, [A.icon('i-users'), el('span', { text: 'Unir duplicado' })]) : null,
         A.puede('casos') ? el('button', { class: 'btn btn-dark btn-sm', onclick: function () { A.editarCaso(null, { cliente_id: c.id }, recargar); } }, [A.icon('i-plus'), el('span', { text: 'Nuevo caso' })]) : null
       ])
     ]));
