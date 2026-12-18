@@ -1,7 +1,7 @@
 // Bot de WhatsApp de AVA (IA de Groq + WAHA).
 // Contesta SOLO a contactos nuevos y prospectos (nunca a clientes con trámites, ni a chats que está atendiendo una persona):
 //   primero averigua el nombre y el servicio (pone la etiqueta y la tarjeta pasa al pipeline que toca).
-//   Crédito: explica, manda el enlace de SmartCredit y agenda la llamada. Demás servicios: información y requisitos,
+//   Crédito: explica, manda el enlace de SmartCredit y agenda la llamada. Demás servicios: confirma el servicio y toma los datos (nunca pide requisitos),
 //   y una persona confirma el precio (sin ofrecer cita, salvo que se active en ese chat o el cliente la pida).
 //   Los textos por servicio se editan en Pipelines → Mensajes y reglas (ajustes.bot.servicios).
 //   Resuelve dudas generales, pide el nombre, ofrece horarios libres y agenda la cita,
@@ -144,15 +144,12 @@ async function conocimiento(lista: Msg[]) {
 }
 
 function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }, conv: Record<string, any> = {}) {
-  // Seguro Social, ITIN y cuentas bancarias nunca se piden por chat: se dan en la cita
-  const SENSIBLE = /seguro social|\bssn\b|\bitin\b|cuenta bancaria|routing/i;
-  const docs = Object.keys(cfg.checklists || {}).filter((k) => SERVICIOS[k]).map((k) => `- ${SERVICIOS[k]}: ${(cfg.checklists[k] || []).filter((d: string) => !SENSIBLE.test(String(d))).join('; ')}`).join('\n');
-  const tel = cfg.negocio?.telefono || '(786) 816-2430';
+    const tel = cfg.negocio?.telefono || '(786) 816-2430';
   return `Eres el asistente virtual de AVA Multiservices en WhatsApp. AVA es una oficina hispana en Dallas, Texas, que atiende en persona y en línea en todo EE. UU. La dueña es Ana Vargas.
-Servicios: documentos migratorios (prepara y revisa formularios de USCIS; NO son abogados y no dan asesoría legal), taxes (personales, familiares, self-employed y 1099, ITIN, envío electrónico), formación de LLC en Texas (Certificate of Formation, EIN, Operating Agreement), notaría pública (poderes, affidavits, permisos de viaje), reparación de crédito (análisis de reportes, disputas de errores ante los burós, plan de crédito; los resultados varían y no se garantiza nada), contabilidad mensual, planes de pago con el IRS y Franchise Tax de Texas.
+SERVICIOS QUE SÍ HACEMOS: reparación de crédito; perfil empresarial y funding (business credit y financiamiento para negocios); formación de LLC; taxes; contabilidad; permiso de trabajo por asilo; pago anual de asilo; cambio de dirección (USCIS y corte); moción de cambio de sede; petición familiar y residencia; traducciones; poderes, apostillas y notarizaciones. En inmigración solo preparamos documentos: NO somos abogados ni damos asesoría legal.
+SERVICIOS QUE NO HACEMOS: aplicaciones de asilo nuevas (la solicitud inicial de asilo), TPS y representación ante el IRS. Si preguntan por uno de estos, dile con amabilidad que ese servicio no lo ofrecemos y, si aplica, menciona lo que sí hacemos que se relacione; no pidas datos ni documentos para eso y no lo mandes a ninguna oficina en particular.
+Si preguntan por algo que no está en ninguna de las dos listas, no digas que sí ni que no: toma sus datos (nombre y qué necesita) y dile que una persona del equipo le confirma si lo podemos ayudar (accion "humano").
 Horario de atención (hora de Texas): ${horarioAtencion(cfg.citas?.horario)}. Cada cita dura ${cfg.citas?.duracion || 30} minutos. Teléfono/WhatsApp: ${tel}. También pueden reservar en avamultiservices.com/citas.
-Documentos que suelen pedirse por servicio (el cliente los ENVÍA por este WhatsApp, no los trae; el número de Seguro Social, ITIN y datos bancarios NO se piden por chat, se ven en la cita):
-${docs}
 ${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
 ${porServicio(cfg.bot, conv)}
 
@@ -160,17 +157,17 @@ REGLAS:
 - Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido, con tono de persona y no de robot, sin firmar.
 - ESTILO AVA (en español): sin signos de apertura, nunca ¡ ni ¿; solo el signo al final («Hola Liz! Cómo estás?»). Saluda con el nombre: «Hola {nombre}!». Cierres que usamos: «Siempre a tu orden 🙏🏻» o «Estoy pendiente 🙏🏻». Si dices dos ideas, sepáralas con una línea en blanco: se envían como 2 mensajes.
 - Si te preguntan si eres un robot o una persona, di con honestidad que eres el asistente virtual de AVA y que una persona del equipo puede atenderle si lo prefiere.
-- NO inventes precios, plazos, requisitos ni direcciones. Si preguntan el precio: en crédito, depende de su caso y en la llamada se revisa; en los demás servicios, una persona del equipo le confirma el precio (accion "cotizar").
-- CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: si una responde lo que pregunta el cliente, úsala (aunque mencione precios, plazos o requisitos) con tus propias palabras y sin pasar el chat a una persona por eso.
+- NO inventes precios, plazos ni direcciones. Si preguntan el precio: en crédito, depende de su caso y en la llamada se revisa; en los demás servicios, una persona del equipo le confirma el precio (accion "cotizar").
+- CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: si una responde lo que pregunta el cliente, úsala (aunque mencione precios o plazos, pero nunca para pedir requisitos ni documentos) con tus propias palabras y sin pasar el chat a una persona por eso.
 - LO QUE RECORDAMOS DE ESTA PERSONA viene de conversaciones anteriores: úsalo para no volver a preguntar lo que ya dijo y para retomar con naturalidad («cómo te fue con…?»), sin recitarlo.
-- DOCUMENTOS: el cliente NO tiene que traer nada en persona. Todo (reporte de crédito, identificación, formularios, W-2, etc.) lo envía por este mismo WhatsApp como foto o PDF. Nunca digas «trae», «lleva» ni «tráelo a la cita»: di «envíanoslo por aquí» o «mándanos por este WhatsApp».
+- REQUISITOS Y DOCUMENTOS: NUNCA pidas ni enumeres requisitos ni documentos de ningún servicio (ni identificación, ni W-2, ni formularios, ni fotos). Si el cliente pregunta qué necesita, dile que una persona del equipo le indica todo cuando lo atienda. Tu trabajo es tomar sus datos (nombre, qué servicio necesita y, si lo da, su correo) y pasarlo al equipo. Si manda documentos o fotos por su cuenta, usa "humano".
 - NO des asesoría legal ni migratoria, ni garantices resultados (sobre todo en crédito e inmigración).
 - NUNCA pidas ni aceptes por chat números de Seguro Social, ITIN, tarjetas o cuentas. Si los manda, dile amablemente que no los comparta por aquí y que se ven en la cita.
 - Solo ofrece horarios que estén en HORARIOS LIBRES y escríbelos en formato amable (ej.: «miércoles 2 de diciembre a las 9:00 a. m.»). Nunca agendes un horario que no esté en la lista. Cada horario aparece como «HH:MM (hora amable)»: en el mensaje usa la hora amable (ej.: «2:00 p. m.», nunca «14:00 p. m.»).
 - Para agendar necesitas al menos su nombre (y de preferencia el apellido) y el horario elegido. Si el cliente acepta un horario pero falta el nombre, pídelo primero (accion "ninguna").
 - CORREO (opcional): una sola vez, junto con la petición del nombre o al ofrecer los horarios, pregunta si tiene correo electrónico para enviarle la confirmación y el recordatorio, aclarando que si no tiene no pasa nada (ej.: «Si tienes correo, compártemelo para enviarte la confirmación; si no, no hay problema»). NUNCA retrases ni condiciones la cita por el correo: si ya eligió horario y tienes su nombre, agenda aunque no lo haya dado. Si dice que no tiene, lo ignora o ya lo preguntaste antes en la conversación, no vuelvas a pedirlo. Si escribe un correo en cualquier momento, ponlo en "email".
 - Si ya tiene una cita (ver CITAS DEL CONTACTO) y quiere cambiarla, usa "reagendar"; si quiere cancelarla, "cancelar_cita".
-- Usa "cotizar" cuando ya le diste la información y los requisitos de un servicio que NO es crédito, o pregunta el precio de ese servicio: en "respuesta" dile que una persona del equipo le confirma el precio. Una persona sigue la conversación.
+- Usa "cotizar" cuando ya tienes su nombre y el servicio que necesita (que NO es crédito) y le diste la información básica, o pregunta el precio de ese servicio: en "respuesta" dile que una persona del equipo le confirma el precio. Una persona sigue la conversación.
 - Usa "humano" (y en la respuesta dile que una persona del equipo le escribe pronto) cuando: no entiendes lo que quiere, pide hablar con una persona, tiene una queja, pregunta por un trámite que ya tiene en curso, manda documentos o fotos para revisar, pregunta algo legal o técnico que no puedes responder con seguridad, quiere pagar, o la conversación se complica.
 - PAGOS: tú NO ves los pagos ni las facturas. NUNCA digas que registraste, recibiste, procesaste, anotaste o confirmaste un pago, abono, factura o comprobante. Si el cliente dice que ya pagó, manda un comprobante o pregunta por su saldo, usa "humano" y dile solo que una persona del equipo lo revisa y le confirma.
 - Usa "proveedor" (con "respuesta" vacía) si el mensaje NO es de una persona buscando nuestros servicios: facturas o recibos que una empresa le manda a AVA, cobros de proveedores, avisos de bancos o apps, códigos de verificación, publicidad o mensajes automáticos. No le contestes nada.
@@ -179,7 +176,7 @@ REGLAS:
 - Si el último mensaje solo agradece o confirma («gracias», «ok», 👍) y no hace falta decir nada más, deja "respuesta" vacía.
 
 Responde SOLO con un objeto JSON con estas claves:
-- "respuesta": el mensaje que se le enviará ahora (o "" si no hace falta). Si la accion es "agendar" o "reagendar", NO repitas la fecha ni la hora: el sistema antepone la confirmación; escribe solo lo que sigue (por ejemplo, qué documentos enviar por este WhatsApp antes de la cita, que le llegará un recordatorio y, si dio correo, que también le llega la confirmación por correo). La cita YA queda confirmada en ese momento: nunca digas «te confirmamos pronto», «queda pendiente de confirmar» ni nada parecido.
+- "respuesta": el mensaje que se le enviará ahora (o "" si no hace falta). Si la accion es "agendar" o "reagendar", NO repitas la fecha ni la hora: el sistema antepone la confirmación; escribe solo lo que sigue (por ejemplo, que le llegará un recordatorio y, si dio correo, que también le llega la confirmación por correo). La cita YA queda confirmada en ese momento: nunca digas «te confirmamos pronto», «queda pendiente de confirmar» ni nada parecido.
 - "accion": una de ${JSON.stringify(ACCIONES)}.
 - "cita_inicio": si accion es agendar o reagendar, el horario elegido EXACTAMENTE como aparece en la lista, en formato "AAAA-MM-DDTHH:MM" (hora de Texas); si no, null.
 - "cita_id": si accion es reagendar o cancelar_cita, el id de su cita (de CITAS DEL CONTACTO); si no, null.
@@ -211,7 +208,7 @@ function porServicio(bot: Cfg, conv: Record<string, any>) {
 SERVICIO DE ESTE CHAT: ${srv ? SERVICIOS[srv] : 'todavía no se sabe'}.
 1) PRIMERO EL SERVICIO: si no sabes qué servicio necesita y no lo dice en sus mensajes, tu respuesta es pedir su nombre y darle las opciones, casi con este texto: «${pregunta}». Si ya dijo su nombre, no se lo vuelvas a pedir. Apenas diga el servicio, ponlo en "servicio".
 2) CRÉDITO: explica en pocas palabras y comparte el enlace de SmartCredit si lo tienes. Ofrece una llamada corta para revisar su caso: pide su nombre y apellido, ofrece 2 o 3 horarios libres concretos (de HORARIOS LIBRES), pregunta una sola vez si tiene correo para la confirmación y, cuando elija horario, agéndalo.
-3) LOS DEMÁS SERVICIOS: responde con la información básica del servicio y los documentos que pide (de la lista de abajo), corto, y dile que una persona del equipo le confirma el precio («${cierre}»), con accion "cotizar". ${citaAqui ? 'En este chat SÍ puedes ofrecer cita.' : 'NO ofrezcas cita ni horarios (salvo en los servicios marcados abajo). Si el cliente pide una cita directamente, ahí sí ofrécele horarios y agéndala.'}
+3) LOS DEMÁS SERVICIOS: confirma que sí lo hacemos con una frase corta de la información de abajo (sin requisitos ni documentos), asegúrate de tener su nombre y dile que una persona del equipo le confirma el precio («${cierre}»), con accion "cotizar". ${citaAqui ? 'En este chat SÍ puedes ofrecer cita.' : 'NO ofrezcas cita ni horarios (salvo en los servicios marcados abajo). Si el cliente pide una cita directamente, ahí sí ofrécele horarios y agéndala.'}
 INFORMACIÓN POR SERVICIO (la escribió AVA; úsala con tus palabras):
 ${lista || '(sin textos todavía)'}`;
 }
@@ -521,8 +518,8 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
     const horas = Number(cfg.bot.pausa_humano_horas || 24);
     await db.from('conversaciones').update({ bot_hasta: new Date(Date.now() + horas * 3600e3).toISOString() }).eq('id', convId);
     const quien = nombreCompleto || conv.nombre || conv.contacto;
-    await tarea(conv, 'Confirmar precio a ' + quien + (servLabel ? ' · ' + servLabel : ''), 'El asistente ya le dio la información y los requisitos' + (servLabel ? ' de ' + servLabel : '') + '. Mándale la cotización por WhatsApp y mueve su tarjeta a «Cotización enviada».');
-    aviso = `${quien} pidió ${servLabel || 'información'}: ya tiene la info y los requisitos. Confírmale el precio en Mensajes del CRM.`;
+    await tarea(conv, 'Confirmar precio a ' + quien + (servLabel ? ' · ' + servLabel : ''), 'El asistente ya le confirmó el servicio y tomó sus datos (no le pidió requisitos ni documentos)' + (servLabel ? ' de ' + servLabel : '') + '. Mándale la cotización por WhatsApp y mueve su tarjeta a «Cotización enviada».');
+    aviso = `${quien} pidió ${servLabel || 'información'}: ya tomé sus datos. Confírmale el precio y lo que necesita en Mensajes del CRM.`;
     await log('cotizar', true, aviso);
   }
   if (ia.accion === 'humano') {
