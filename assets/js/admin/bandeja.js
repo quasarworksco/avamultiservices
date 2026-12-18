@@ -9,7 +9,7 @@
     instagram: { n: 'Instagram', ic: 'i-instagram' },
     sms: { n: 'SMS', ic: 'i-message' }
   };
-  var TIPOS = { aviso_etapa: 'Cambio de etapa', recordatorio_documentos: 'Documentos', recordatorio_pago: 'Recordatorio de pago', recordatorio_factura: 'Factura pendiente', factura_nueva: 'Factura nueva', cobro_atrasado: 'Cobro atrasado', recibo: 'Recibo', pipeline: 'Etapa', formulario_incompleto: 'Formulario incompleto', resumen_ronda: 'Avance del mes', baja: 'Confirmación de BAJA', recordatorio_cita: 'Cita', resena: 'Reseña de Google', campana: 'Campaña', franchise_tax: 'Franchise Tax', fuera_horario: 'Fuera de horario', manual: 'Manual' };
+  var TIPOS = { aviso_etapa: 'Cambio de etapa', recordatorio_documentos: 'Documentos', recordatorio_pago: 'Recordatorio de pago', recordatorio_factura: 'Factura pendiente', factura_nueva: 'Factura nueva', cobro_atrasado: 'Cobro atrasado', recibo: 'Recibo', pipeline: 'Etapa', formulario_incompleto: 'Formulario incompleto', resumen_ronda: 'Avance del mes', baja: 'Confirmación de BAJA', recordatorio_cita: 'Cita', resena: 'Reseña de Google', campana: 'Campaña', franchise_tax: 'Franchise Tax', taxes_temporada: 'Temporada de taxes', fuera_horario: 'Fuera de horario', manual: 'Manual' };
   var st = { tab: 'chats', conv: null, canal: 'todos', etapa: 'todas', servicio: '' };
   var ui = {};
 
@@ -1032,6 +1032,7 @@
     ['baja', 'Confirmación de BAJA', 'Si alguien responde BAJA, STOP o «no me escriban», deja de recibir mensajes automáticos y se le confirma con este texto. Si responde ALTA, vuelve a recibirlos. Tú siempre puedes escribirle desde el chat si él te escribe.', []],
     ['recordatorio_cita', 'Recordatorio de cita', 'Un día antes de cada cita.', ['nombre', 'fecha', 'hora']],
     ['franchise_tax', 'Aviso de Franchise Tax', 'El 1 de abril, a los clientes con LLC.', ['nombre']],
+    ['taxes_temporada', 'Temporada de taxes', 'El 15 de enero, a los clientes con LLC y a quienes hicieron sus taxes con AVA en años anteriores. Los mensajes esperan tu aprobación en «Por enviar» y te queda una tarea para revisarlos.', ['nombre']],
     ['seguimiento', 'Seguimiento de prospectos', 'Si un prospecto deja de escribir o alguien llena un formulario y no se vuelve cliente, te creo una tarea esos días con este mensaje listo para copiar. Si vuelve a escribir, el conteo empieza de nuevo.', ['nombre', 'servicio']]
   ];
   // Opciones extra por automatización: [clave, etiqueta, tipo, opciones de la lista]
