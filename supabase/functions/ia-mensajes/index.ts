@@ -70,17 +70,25 @@ async function transcribir(db: SupabaseClient, convId: string, clave: string) {
       if ((a.tam || 0) > 24 * 1024 * 1024) { a.transcripcion_error = 'El audio es muy largo para transcribirlo.'; cambio = true; continue; }
       const { data: blob, error } = await db.storage.from('chat').download(a.path);
       if (error || !blob) { a.transcripcion_error = 'No se encontró el audio.'; cambio = true; continue; }
-      let hecho = false;
+      let hecho = false, detalle = '';
       for (const modelo of WHISPER) {
         const fd = new FormData();
-        fd.append('file', new File([blob], a.nombre || 'nota-de-voz.ogg', { type: a.tipo }));
+        const tipo = String(a.tipo || 'audio/ogg').split(';')[0].trim();
+        const ext = ({ 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'm4a', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/webm': 'webm', 'audio/flac': 'flac', 'audio/amr': 'ogg' } as Record<string, string>)[tipo] || 'ogg';
+        const base = String(a.nombre || 'nota-de-voz').replace(/\.[a-z0-9]{2,4}$/i, '');
+        fd.append('file', new File([blob], base + '.' + ext, { type: tipo }));
         fd.append('model', modelo); fd.append('response_format', 'json'); fd.append('temperature', '0');
         const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + clave }, body: fd });
-        if (r.status === 429) { if (cambio) await db.from('mensajes_chat').update({ adjuntos: adj }).eq('id', m.id); return; } // límite gratuito: se reintenta en el próximo mensaje
+        if (r.status === 429) { // límite gratuito: se reintenta en el próximo mensaje
+          if (cambio) await db.from('mensajes_chat').update({ adjuntos: adj }).eq('id', m.id);
+          await db.from('integraciones_eventos').insert({ fuente: 'bot', tipo: 'transcribir', ok: false, detalle: 'Notas de voz: la IA gratuita llegó a su límite; se reintenta con el próximo mensaje.' });
+          return;
+        }
         if (r.ok) { const j = await r.json().catch(() => ({})); a.transcripcion = String(j.text || '').trim(); hecho = true; break; }
+        detalle = r.status + ' ' + String((await r.json().catch(() => ({}))).error?.message || '').slice(0, 160);
         if (r.status !== 400 && r.status !== 404) break;
       }
-      if (!hecho) a.transcripcion_error = 'No se pudo transcribir.';
+      if (!hecho) { a.transcripcion_error = 'No se pudo transcribir.'; await db.from('integraciones_eventos').insert({ fuente: 'bot', tipo: 'transcribir', ok: false, detalle: 'Nota de voz: ' + detalle }); }
       cambio = true;
     }
     if (cambio) await db.from('mensajes_chat').update({ adjuntos: adj }).eq('id', m.id);
@@ -176,7 +184,13 @@ async function detectar(db: SupabaseClient, r: { ia: Record<string, any>; c: Rec
   const hechos: { tipo: string; aviso: string; acuse: string; det: Record<string, unknown> }[] = [];
 
   // 1) Cliente que pide un servicio que todavía no tiene
-  const pide = SERVICIOS.includes(j.pide_servicio) ? String(j.pide_servicio) : null;
+  const recientes = lista.filter((m: Record<string, any>) => m.direccion === 'entrante').slice(-3)
+    .map((m: Record<string, any>) => String(m.texto || '').replace(/^\[(nota de voz|foto|archivo|mensaje)\]$/i, '') + ' ' + ((m.adjuntos || []) as Record<string, any>[]).map((a) => a.transcripcion || '').join(' ')).join(' ');
+  const PALABRAS: Record<string, RegExp> = { taxes: /tax|impuesto|declaraci|w-?2|1099|itin|irs/i, credito: /cr[eé]dit|score|puntaje|colecci|bur[oó]|smartcredit/i, llc: /\bllc\b|compa[nñ][ií]a|empresa|negocio|\bein\b|corporaci/i,
+    inmigracion: /migra|asilo|permiso de trabajo|residencia|green ?card|ciudadan|uscis|corte|moci[oó]n|sede|petici[oó]n|direcci[oó]n/i, notaria: /notar|poder|apostill|firma|carta/i, contabilidad: /contab|bookkeep|libros|p&l/i,
+    plan_irs: /irs|plan de pago/i, franchise_tax: /franchise/i, otro: /traduc|funding|financiamiento/i };
+  const dicho = (k: string) => !!PALABRAS[k]?.test(recientes);
+  const pide = SERVICIOS.includes(j.pide_servicio) && dicho(String(j.pide_servicio)) ? String(j.pide_servicio) : null;
   if (c.cliente_id && pide && !tiene.includes(pide) && !vistos.includes('srv:' + pide) && await reclamar('srv:' + pide)) {
     const { data: op } = await db.from('oportunidades').insert({ pipeline: pide === 'credito' ? 'venta' : 'servicios', etapa: 'conversando', nombre: (cliNombre || c.nombre || '').slice(0, 160) || null, telefono: /^\d{7,15}$/.test(c.contacto) ? c.contacto : null,
       cliente_id: c.cliente_id, conversacion_id: c.id, servicio: pide, origen: 'whatsapp', asignado_a: asignado,
@@ -300,7 +314,7 @@ Deno.serve(async (req) => {
   const clave = Deno.env.get('GROQ_API_KEY') || (k || {}).GROQ_API_KEY || '';
   if (!clave) return json(req, 400, { error: 'El asistente con IA todavía no está conectado.', codigo: 'no_conectado' });
   try {
-    await transcribir(db, String(b.conversacion_id || ''), clave).catch(() => null);
+    await transcribir(db, String(b.conversacion_id || ''), clave).catch(async (e) => { await db.from('integraciones_eventos').insert({ fuente: 'bot', tipo: 'transcribir', ok: false, detalle: 'Notas de voz: ' + (e as Error).message }); });
     const r = await analizar(db, String(b.conversacion_id || ''), clave);
     // Detección de servicios nuevos y referidos: solo con mensajes que acaban de llegar (webhook), en segundo plano
     if (r && interno) {

@@ -32,13 +32,17 @@ const AVISO_EMPRESA = [
   /debes un total|saldo pendiente de|balance due|amount due/i, /\b(FAC|REC|INV)-[A-Z0-9]{4,}/,
   /\byour (invoice|receipt|order|payment|statement|bill)\b/i, /payment (received|confirmation|confirmed)/i,
   /c[oó]digo de (verificaci[oó]n|seguridad|acceso)|verification code|one-time (code|password)|\bOTP\b/i,
-  /no (responda|respondas|contestes) (a )?este mensaje|do not reply|no-?reply/i
+  /no (responda|respondas|contestes) (a )?este mensaje|do not reply|no-?reply/i,
+  /gracias por (comunicarte|contactarte|escribirnos|escribir a|contactar a)\b.{0,60}(haznos saber|c[oó]mo podemos ayudarte|en breve|pronto te)/i,
+  /thanks? (you )?for (contacting|reaching out to|messaging)\b.{0,60}(how can we help|we will|get back)/i
 ];
 function esAvisoEmpresa(lista: Msg[]) {
   const ent = lista.filter((m) => m.direccion === 'entrante').slice(-3);
   if (!ent.length) return false;
   const t = String(ent[ent.length - 1].texto || '');
   const hits = AVISO_EMPRESA.filter((r) => r.test(t)).length;
+  // Saludo automático de otro WhatsApp Business: basta con esa señal
+  if (AVISO_EMPRESA.slice(-2).some((r) => r.test(t))) return true;
   // Una señal fuerte basta si además trae enlace o monto; dos señales, siempre
   return hits >= 2 || (hits >= 1 && (/https?:\/\//.test(t) || /\$\s?\d/.test(t)));
 }
@@ -157,8 +161,12 @@ REGLAS:
 - Escribe en el idioma del cliente (español o inglés), estilo WhatsApp: corto (máximo 4 frases), cálido, con tono de persona y no de robot, sin firmar.
 - ESTILO AVA (en español): sin signos de apertura, nunca ¡ ni ¿; solo el signo al final («Hola Liz! Cómo estás?»). Saluda con el nombre: «Hola {nombre}!». Cierres que usamos: «Siempre a tu orden 🙏🏻» o «Estoy pendiente 🙏🏻». Si dices dos ideas, sepáralas con una línea en blanco: se envían como 2 mensajes.
 - Si te preguntan si eres un robot o una persona, di con honestidad que eres el asistente virtual de AVA y que una persona del equipo puede atenderle si lo prefiere.
-- NO inventes precios, plazos ni direcciones. Si preguntan el precio: en crédito, depende de su caso y en la llamada se revisa; en los demás servicios, una persona del equipo le confirma el precio (accion "cotizar").
-- CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: si una responde lo que pregunta el cliente, úsala (aunque mencione precios o plazos, pero nunca para pedir requisitos ni documentos) con tus propias palabras y sin pasar el chat a una persona por eso.
+- NO INVENTES NADA: ni precios, ni plazos, ni direcciones, ni cómo funciona un trámite, ni dónde se hace, ni qué pasa en una oficina o escuela. Si no está escrito abajo, no lo sabes: di que una persona del equipo le confirma (accion "humano").
+- PRECIOS: NUNCA digas un precio ni un monto. En crédito, depende de su caso y se revisa en la llamada; en los demás servicios, una persona del equipo le confirma el precio (accion "cotizar").
+- CONOCIMIENTO DE AVA son respuestas que dio el propio equipo: úsalo solo si responde exactamente lo que pregunta el cliente, con tus palabras, y nunca para dar precios, requisitos ni documentos.
+- MENSAJES PERSONALES: si escribe un familiar, amigo o conocido de Ana (saludos cariñosos, bendiciones, «madrina», «sobrina», comentarios de un estado, fotos sin texto) y NO pide un servicio, no le ofrezcas servicios: deja "respuesta" vacía y usa accion "humano".
+- Si el cliente ya dijo qué necesita, NO le vuelvas a mandar la lista de servicios: responde a lo que pidió o usa "humano".
+- Si solo manda una nota de voz que no se pudo escuchar, no adivines lo que dijo.
 - LO QUE RECORDAMOS DE ESTA PERSONA viene de conversaciones anteriores: úsalo para no volver a preguntar lo que ya dijo y para retomar con naturalidad («cómo te fue con…?»), sin recitarlo.
 - REQUISITOS Y DOCUMENTOS: NUNCA pidas ni enumeres requisitos ni documentos de ningún servicio (ni identificación, ni W-2, ni formularios, ni fotos). Si el cliente pregunta qué necesita, dile que una persona del equipo le indica todo cuando lo atienda. Tu trabajo es tomar sus datos (nombre, qué servicio necesita y, si lo da, su correo) y pasarlo al equipo. Si manda documentos o fotos por su cuenta, usa "humano".
 - NO des asesoría legal ni migratoria, ni garantices resultados (sobre todo en crédito e inmigración).
@@ -187,6 +195,36 @@ Responde SOLO con un objeto JSON con estas claves:
 - "motivo": frase corta para el equipo explicando la accion (sobre todo si es "humano").`;
 }
 
+/* ---------- Guardas: lo que el bot nunca puede decir ---------- */
+const SOLO_EMOJI = /^[\p{Extended_Pictographic}\p{Emoji_Component}\s\u200d\ufe0f!¡.?¿]+$/u;
+// Pide requisitos o documentos
+const PIDE_DOCS = /(env[ií](a|e)(nos|me|r|s)?|m[aá]nda(nos|me|r)|necesit(as|amos|ar[aá]s|a)|tra(e|er|igas)|llev(a|ar|es)|deb(es|er[aá]s) (llevar|traer|enviar|presentar)|requisitos?|hace falta|presentar)\b[^.!?\n]{0,90}\b(pasaporte|acta|actas|identificaci[oó]n|\bID\b|foto|fotos|W[-‑ ]?2|1099|1095|comprobante|prueba de|documento|documentos|declaraci[oó]n|licencia (actual|anterior)|factura de servicios|carta del IRS|I[-‑]?94|contrato|seguro social|social security)/i;
+const LISTA_DOCS = /(pasaporte|acta de nacimiento|identificaci[oó]n con foto|W[-‑]?2|fotos? tama[nñ]o)[^.\n]{0,40},[^.\n]{0,40}(acta|fotos?|W[-‑]?2|1099|pasaporte|comprobante|documento)/i;
+// Dice que no lo hacemos o manda a otro lado
+const DICE_NO = /\bno (ofrecemos|realizamos|hacemos|trabajamos|manejamos|brindamos|tenemos (ese|este) servicio|damos ese servicio)|lamentablemente no|we (don'?t|do not) (offer|provide|do)/i;
+const MANDA_FUERA = /\b(DPS|DMV|Departamento de Seguridad|te recomiendo (contactar|acudir|ir)|te recomendamos (contactar|acudir|ir)|recomendarte un abogado|contactar a un abogado|busca(r)? un abogado|consulado)\b/i;
+const MONTO = /(\$\s?\d[\d,.]*|\b\d[\d,.]*\s?(d[oó]lares|dollars|usd)\b)/i;
+const MENU = /Cr[eé]dito,\s*Taxes,\s*LLC/i;
+// Lo que NO hacemos (aquí sí puede decir que no)
+const TEMA_NO = /\btps\b|asilo (nuevo|por primera)|primera vez.{0,20}asilo|aplicar (a|al|para) (el )?asilo|solicitud (inicial )?de asilo|pedir asilo|representaci[oó]n.{0,30}irs|irs.{0,30}represent|auditor[ií]a/i;
+// Temas que no están en ninguna lista: decide una persona
+const TEMA_FUERA = /licencia de (conducir|manejo|manejar)|\blicencia\b|pasaporte|seguro m[eé]dico|seguro de (carro|auto|vida)|\bdps\b|prueba de manejo|texas id|certificado csp|\bcsp\b/i;
+const TRAS_PASO = (en: boolean) => en ? 'Thank you! A person from our team will write to you shortly to help you with that 🙏' : 'Gracias! Una persona de nuestro equipo te escribe en un momento para ayudarte con eso 🙏🏻';
+function revisar(respuesta: string, ia: Record<string, any>, lista: Msg[], textosAva: string, en: boolean) {
+  if (!respuesta) return { respuesta, cambio: '' };
+  const ultimos = lista.filter((m) => m.direccion === 'entrante').slice(-3).map((m) => String(m.texto || '') + ' ' + (m.adjuntos || []).map((a) => a.transcripcion || '').join(' ')).join(' ');
+  const menusPrevios = lista.filter((m) => m.direccion !== 'entrante' && m.bot).slice(-3).filter((m) => MENU.test(String(m.texto || ''))).length;
+  let motivo = '';
+  if (PIDE_DOCS.test(respuesta) || LISTA_DOCS.test(respuesta)) motivo = 'iba a pedir requisitos o documentos';
+  else if (MANDA_FUERA.test(respuesta) && !/no somos abogados/i.test(respuesta)) motivo = 'iba a mandar al cliente a otra oficina';
+  else if (DICE_NO.test(respuesta) && !TEMA_NO.test(ultimos)) motivo = 'iba a decir que no hacemos algo que quizá sí hacemos';
+  else if (TEMA_FUERA.test(ultimos) && !TEMA_NO.test(ultimos) && ia.accion !== 'agendar' && ia.accion !== 'reagendar' && !/una persona/i.test(respuesta)) motivo = 'pregunta por un servicio que no está en la lista';
+  else if ((respuesta.match(new RegExp(MONTO.source, 'gi')) || []).some((m) => !textosAva.includes(m.replace(/\s/g, '')))) motivo = 'iba a dar un precio que no escribió AVA';
+  else if (MENU.test(respuesta) && menusPrevios >= 1) motivo = 'iba a repetir la lista de servicios';
+  if (!motivo) return { respuesta, cambio: '' };
+  return { respuesta: motivo === 'iba a dar un precio que no escribió AVA' && ia.accion === 'cotizar' ? (en ? 'A person from our team will confirm the price shortly 🙏' : 'Una persona de nuestro equipo te confirma el precio en un momento. Siempre a tu orden 🙏🏻') : TRAS_PASO(en), cambio: motivo };
+}
+
 function ocultar(t: string) {
   return t.replace(/\b\d{3}[- ]?\d{2}[- ]?\d{4}\b/g, (m) => (m.replace(/\D/g, '').length === 9 ? '[número oculto]' : m)).replace(/\b(?:\d[ -]?){12,19}\b/g, '[número oculto]');
 }
@@ -213,10 +251,13 @@ INFORMACIÓN POR SERVICIO (la escribió AVA; úsala con tus palabras):
 ${lista || '(sin textos todavía)'}`;
 }
 
+function textosDeAva(bot: Cfg) {
+  return Object.values((bot.servicios || {}) as Record<string, { info?: string }>).map((x) => String(x?.info || '')).join(' ').replace(/\s/g, '');
+}
 async function pensar(cfg: Awaited<ReturnType<typeof config>>, conv: Record<string, any>, lista: Msg[], citas: Record<string, any>[], libres: string[]) {
   const ahora = partes(new Date());
   const saber = await conocimiento(lista).catch(() => '');
-  const voz = (m: Msg) => (m.adjuntos || []).map((a) => a.transcripcion ? ` (nota de voz: «${a.transcripcion}»)` : '').join('');
+  const voz = (m: Msg) => (m.adjuntos || []).map((a) => a.transcripcion ? ` (nota de voz: «${a.transcripcion}»)` : /^audio\//.test(a.tipo || '') ? ' (nota de voz que no se pudo escuchar)' : '').join('');
   const charla = lista.map((m) => (m.direccion === 'entrante' ? 'Cliente: ' : (m.bot ? 'Asistente: ' : 'AVA: ')) + ocultar(String(m.texto || '') + voz(m)).slice(0, 1500)).join('\n');
   const contexto = [
     `Ahora en Texas: ${DIAS[ahora.dow]} ${ahora.dia} de ${MESES[ahora.mes]} de ${ahora.fecha.slice(0, 4)}, ${horaBonita(ahora.h, ahora.m)}.`,
@@ -432,6 +473,15 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
   const { data: ms } = await db.from('mensajes_chat').select('direccion,texto,created_at,adjuntos,bot,automatico').eq('conversacion_id', convId).order('created_at', { ascending: false }).limit(30);
   const lista = ((ms || []) as Msg[]).reverse();
   if (esAvisoEmpresa(lista)) { await marcarProveedor(conv, 'factura, recibo o aviso automático'); return; }
+  // Solo emojis o una reacción: no se contesta
+  const ultTxt = String(lista[lista.length - 1]?.texto || '').trim();
+  if (ultTxt && SOLO_EMOJI.test(ultTxt) && !(ult[0].adjuntos || []).length) return;
+  // Nota de voz que no se pudo escuchar: no se adivina
+  const sinOir = (ult[0].adjuntos || []).some((a: Record<string, any>) => /^audio\//.test(a.tipo || '') && !a.transcripcion);
+  if (sinOir && (!ultTxt || /^\[nota de voz\]$/i.test(ultTxt))) {
+    await enviar(conv, esIngles(lista) ? 'I got your voice note but could not hear it well 🙏 Could you write it to me?' : 'Recibí tu nota de voz pero no la pude escuchar bien 🙏🏻 Me la puedes escribir?');
+    return;
+  }
   const [citas, libres] = await Promise.all([citasDe(conv), cfg.bot.agendar === false ? Promise.resolve([] as string[]) : horariosLibres(7)]);
   let ia;
   try { ia = await pensar(cfg, conv, lista, citas, libres); }
@@ -448,6 +498,14 @@ async function responder(cfg: Awaited<ReturnType<typeof config>>, conv: Record<s
     // Iba a decir que registró un pago: no se envía eso, lo revisa una persona
     respuesta = en ? 'Thank you! A person from our team will review it and confirm shortly 🙏' : 'Gracias! Una persona de nuestro equipo lo revisa y te confirma en un momento 🙏🏻';
     ia.accion = 'humano'; ia.motivo = 'Habla de un pago o una factura: verifícalo tú';
+  }
+  {
+    const g = revisar(respuesta, ia, lista, textosDeAva(cfg.bot), en);
+    if (g.cambio) {
+      respuesta = g.respuesta;
+      if (ia.accion !== 'cotizar' || !/precio/.test(g.cambio)) { ia.accion = 'humano'; ia.motivo = 'El asistente ' + g.cambio + ' y se frenó: ' + (ia.motivo || 'revisa el chat'); }
+      await log('guarda', true, (conv.nombre || conv.contacto) + ': ' + g.cambio);
+    }
   }
   const nombreCompleto = [ia.nombre, ia.apellidos].filter(Boolean).join(' ') || null;
 
@@ -555,7 +613,7 @@ async function aprender() {
 Convierte esto en conocimiento GENERAL que sirva para otros clientes. Responde SOLO un objeto JSON:
 - "util": true si la respuesta contiene información del negocio reutilizable (precios, requisitos, plazos, horarios, políticas, cómo se hace un trámite, qué documentos enviar). false si es algo personal de ese cliente, un saludo, una cita puntual, o no tiene información útil.
 - "pregunta": la pregunta general que responde (ej.: «¿Cuánto cuesta preparar los taxes personales?»), sin nombres ni datos personales.
-- "respuesta": la respuesta general y fiel a lo que dijo el equipo, sin nombres, teléfonos, fechas de citas ni datos de ese cliente. Máximo 3 frases.
+- "respuesta": la respuesta general y fiel a lo que dijo el equipo, sin nombres, teléfonos, fechas de citas ni datos de ese cliente, y SIN listas de requisitos ni documentos (el asistente nunca los pide). Máximo 3 frases. Si lo único útil son requisitos o documentos, pon "util": false.
 - "servicio": uno de ${JSON.stringify(Object.keys(SERVICIOS))} o null.
 
 Lo que preguntó el cliente: ${ocultar(String(c.pregunta || '')).slice(0, 1500)}
@@ -590,11 +648,14 @@ async function probar(b: Record<string, any>): Promise<Record<string, unknown>> 
   if (!lista.length || lista[lista.length - 1].direccion !== 'entrante') return ({ error: 'Escribe un mensaje como cliente.' });
   const libres = cfg.bot.agendar === false ? [] : await horariosLibres(7);
   if (esAvisoEmpresa(lista)) return ({ respuesta: '', accion: 'proveedor', motivo: 'Factura, recibo o aviso automático: no contesta y se apaga en ese chat.' });
+  if (SOLO_EMOJI.test(String(lista[lista.length - 1].texto || '').trim())) return ({ respuesta: '', accion: 'ninguna', motivo: 'Solo emojis o una reacción: no contesta.' });
   const ia = await pensar(cfg, { nombre: b.nombre || null, servicio: SERVICIOS[String(b.servicio || '')] ? b.servicio : null, bot_cita: !!b.bot_cita }, lista, [], libres);
   const en = esIngles(lista);
   let respuesta = ia.accion === 'proveedor' ? '' : ia.respuesta;
   if (respuesta && DICE_PAGO.test(respuesta)) { respuesta = 'Gracias! Una persona de nuestro equipo lo revisa y te confirma en un momento 🙏🏻'; ia.accion = 'humano'; ia.motivo = 'Habla de un pago o una factura'; }
   if (ia.accion === 'no_interesado' && !respuesta) respuesta = en ? 'Thank you for letting us know! If you ever need us, we are here to help. 🙌' : 'Gracias por avisarnos! Si más adelante necesitas algo, aquí estamos para ayudarte. Siempre a tu orden 🙏🏻';
+  let guarda = '';
+  { const g = revisar(respuesta, ia, lista, textosDeAva(cfg.bot), en); if (g.cambio) { guarda = g.cambio; respuesta = g.respuesta; if (ia.accion !== 'cotizar' || !/precio/.test(g.cambio)) ia.accion = 'humano'; } }
   if (ia.accion === 'agendar' || ia.accion === 'reagendar') {
     const inicio = ia.cita_inicio ? deLocal(ia.cita_inicio) : null;
     if (inicio && libres.includes(inicio.toISOString())) {
@@ -602,7 +663,7 @@ async function probar(b: Record<string, any>): Promise<Record<string, unknown>> 
       respuesta = (en ? `✅ Done! ${nombre ? nombre + ', your' : 'Your'} appointment is ${cuandoTexto(inicio.toISOString(), true)} (Texas time).` : `✅ Listo${nombre ? ', ' + nombre : ''}! Tu cita quedó para el ${cuandoTexto(inicio.toISOString())} (hora de Texas).`) + (respuesta ? '\n\n' + respuesta : '');
     } else respuesta = (en ? 'That time is no longer available. These are open: ' : 'Ese horario ya no está disponible. Tengo libres: ') + libres.slice(0, 3).map((x) => cuandoTexto(x, en)).join('; ') + '.';
   }
-  return ({ respuesta, accion: ia.accion, motivo: ia.motivo, datos: { nombre: ia.nombre, apellidos: ia.apellidos, email: ia.email, servicio: ia.servicio, interes: ia.interes }, cita: ia.cita_inicio });
+  return ({ respuesta, accion: ia.accion, motivo: guarda ? 'Guarda: ' + guarda : ia.motivo, original: guarda ? ia.respuesta : undefined, datos: { nombre: ia.nombre, apellidos: ia.apellidos, email: ia.email, servicio: ia.servicio, interes: ia.interes }, cita: ia.cita_inicio });
 }
 
 Deno.serve(async (req) => {
