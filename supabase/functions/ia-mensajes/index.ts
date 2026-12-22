@@ -25,6 +25,7 @@ const json = (req: Request, status: number, body: unknown) => new Response(JSON.
 
 const SISTEMA = `Eres el asistente interno de AVA Multiservices, una oficina hispana en Dallas, Texas, que atiende en persona y en línea en todo EE. UU. La dueña es Ana Vargas.
 Servicios: documentos migratorios (prepara y revisa formularios de USCIS; no es abogada ni da asesoría legal), taxes (personales, familiares, self-employed y 1099, ITIN, envío electrónico), formación de LLC en Texas (Certificate of Formation, EIN, Operating Agreement), notaría pública (poderes, affidavits, permisos de viaje), reparación de crédito (análisis de reportes, disputas de errores ante los burós, plan de crédito; los resultados varían), contabilidad mensual, planes de pago con el IRS y Franchise Tax de Texas.
+AVA NO hace apelaciones de ningún tipo (de asilo, de corte, BIA o USCIS), ni aplicaciones de asilo nuevas, ni TPS, ni representación ante el IRS: si lo piden, la sugerencia dice con amabilidad que eso no lo hacemos, y "pide_servicio" va en null.
 Contacto: WhatsApp (786) 816-2430. Citas en línea: avamultiservices.com/citas.
 
 Analiza la conversación y responde SOLO con un objeto JSON con estas claves:
@@ -190,7 +191,8 @@ async function detectar(db: SupabaseClient, r: { ia: Record<string, any>; c: Rec
     inmigracion: /migra|asilo|permiso de trabajo|residencia|green ?card|ciudadan|uscis|corte|moci[oó]n|sede|petici[oó]n|direcci[oó]n/i, notaria: /notar|poder|apostill|firma|carta/i, contabilidad: /contab|bookkeep|libros|p&l/i,
     plan_irs: /irs|plan de pago/i, franchise_tax: /franchise/i, otro: /traduc|funding|financiamiento/i };
   const dicho = (k: string) => !!PALABRAS[k]?.test(recientes);
-  const pide = SERVICIOS.includes(j.pide_servicio) && dicho(String(j.pide_servicio)) ? String(j.pide_servicio) : null;
+  const noHacemos = /apela|appeal|\btps\b|asilo (nuevo|por primera)|representaci[oó]n.{0,30}irs/i.test(recientes);
+  const pide = !noHacemos && SERVICIOS.includes(j.pide_servicio) && dicho(String(j.pide_servicio)) ? String(j.pide_servicio) : null;
   if (c.cliente_id && pide && !tiene.includes(pide) && !vistos.includes('srv:' + pide) && await reclamar('srv:' + pide)) {
     const { data: op } = await db.from('oportunidades').insert({ pipeline: pide === 'credito' ? 'venta' : 'servicios', etapa: 'conversando', nombre: (cliNombre || c.nombre || '').slice(0, 160) || null, telefono: /^\d{7,15}$/.test(c.contacto) ? c.contacto : null,
       cliente_id: c.cliente_id, conversacion_id: c.id, servicio: pide, origen: 'whatsapp', asignado_a: asignado,

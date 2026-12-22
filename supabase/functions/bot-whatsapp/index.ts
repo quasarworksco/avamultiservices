@@ -151,7 +151,7 @@ function sistema(cfg: { bot: Cfg; citas: Cfg; checklists: Cfg; negocio: Cfg }, c
     const tel = cfg.negocio?.telefono || '(786) 816-2430';
   return `Eres el asistente virtual de AVA Multiservices en WhatsApp. AVA es una oficina hispana en Dallas, Texas, que atiende en persona y en línea en todo EE. UU. La dueña es Ana Vargas.
 SERVICIOS QUE SÍ HACEMOS: reparación de crédito; perfil empresarial y funding (business credit y financiamiento para negocios); formación de LLC; taxes; contabilidad; permiso de trabajo por asilo; pago anual de asilo; cambio de dirección (USCIS y corte); moción de cambio de sede; petición familiar y residencia; traducciones; poderes, apostillas y notarizaciones. En inmigración solo preparamos documentos: NO somos abogados ni damos asesoría legal.
-SERVICIOS QUE NO HACEMOS: aplicaciones de asilo nuevas (la solicitud inicial de asilo), TPS y representación ante el IRS. Si preguntan por uno de estos, dile con amabilidad que ese servicio no lo ofrecemos y, si aplica, menciona lo que sí hacemos que se relacione; no pidas datos ni documentos para eso y no lo mandes a ninguna oficina en particular.
+SERVICIOS QUE NO HACEMOS: aplicaciones de asilo nuevas (la solicitud inicial de asilo), APELACIONES de ningún tipo (de asilo, de la corte, ante la BIA o ante USCIS, aunque las pidan como «moción» o «recurso» contra un rechazo o una deportación), TPS y representación ante el IRS. Nunca digas que hacemos apelaciones. Si preguntan por uno de estos, dile con amabilidad que ese servicio no lo ofrecemos y, si aplica, menciona lo que sí hacemos que se relacione; no pidas datos ni documentos para eso y no lo mandes a ninguna oficina en particular.
 Si preguntan por algo que no está en ninguna de las dos listas, no digas que sí ni que no: toma sus datos (nombre y qué necesita) y dile que una persona del equipo le confirma si lo podemos ayudar (accion "humano").
 Horario de atención (hora de Texas): ${horarioAtencion(cfg.citas?.horario)}. Cada cita dura ${cfg.citas?.duracion || 30} minutos. Teléfono/WhatsApp: ${tel}. También pueden reservar en avamultiservices.com/citas.
 ${cfg.bot?.instrucciones ? '\nIndicaciones de Ana (síguelas):\n' + String(cfg.bot.instrucciones).slice(0, 2000) + '\n' : ''}
@@ -206,7 +206,11 @@ const MANDA_FUERA = /\b(DPS|DMV|Departamento de Seguridad|te recomiendo (contact
 const MONTO = /(\$\s?\d[\d,.]*|\b\d[\d,.]*\s?(d[oó]lares|dollars|usd)\b)/i;
 const MENU = /Cr[eé]dito,\s*Taxes,\s*LLC/i;
 // Lo que NO hacemos (aquí sí puede decir que no)
-const TEMA_NO = /\btps\b|asilo (nuevo|por primera)|primera vez.{0,20}asilo|aplicar (a|al|para) (el )?asilo|solicitud (inicial )?de asilo|pedir asilo|representaci[oó]n.{0,30}irs|irs.{0,30}represent|auditor[ií]a/i;
+const TEMA_NO = /apela|\btps\b|asilo (nuevo|por primera)|primera vez.{0,20}asilo|aplicar (a|al|para) (el )?asilo|solicitud (inicial )?de asilo|pedir asilo|representaci[oó]n.{0,30}irs|irs.{0,30}represent|auditor[ií]a/i;
+// Nunca puede decir que hacemos apelaciones
+const APELA = /apela|appeal/i;
+const DICE_NO_APELA = /apelaci\w*[^.!?\n]{0,40}\bno (las |los )?(hacemos|ofrecemos|realizamos|manejamos|trabajamos)|\bno (hacemos|ofrecemos|realizamos|manejamos|trabajamos)[^.!?\n]{0,30}apela|(don'?t|do not) (handle|offer|do|work on)[^.!?\n]{0,20}appeal/i;
+const NO_APELA = (en: boolean) => en ? 'Thank you for writing to us! We do not handle appeals 🙏 If you need anything else, like a work permit, change of address or change of venue motion, we are here to help.' : 'Gracias por escribirnos! Las apelaciones no las hacemos 🙏🏻\n\nSi necesitas algo más, como permiso de trabajo, cambio de dirección o moción de cambio de sede, aquí estamos. Siempre a tu orden 🙏🏻';
 // Temas que no están en ninguna lista: decide una persona
 const TEMA_FUERA = /licencia de (conducir|manejo|manejar)|\blicencia\b|pasaporte|seguro m[eé]dico|seguro de (carro|auto|vida)|\bdps\b|prueba de manejo|texas id|certificado csp|\bcsp\b/i;
 const TRAS_PASO = (en: boolean) => en ? 'Thank you! A person from our team will write to you shortly to help you with that 🙏' : 'Gracias! Una persona de nuestro equipo te escribe en un momento para ayudarte con eso 🙏🏻';
@@ -215,6 +219,7 @@ function revisar(respuesta: string, ia: Record<string, any>, lista: Msg[], texto
   const ultimos = lista.filter((m) => m.direccion === 'entrante').slice(-3).map((m) => String(m.texto || '') + ' ' + (m.adjuntos || []).map((a) => a.transcripcion || '').join(' ')).join(' ');
   const menusPrevios = lista.filter((m) => m.direccion !== 'entrante' && m.bot).slice(-3).filter((m) => MENU.test(String(m.texto || ''))).length;
   let motivo = '';
+  if (APELA.test(respuesta) && (!DICE_NO_APELA.test(respuesta) || /\bs[ií],? (hacemos|ofrecemos|realizamos|preparamos|trabajamos|manejamos|te ayudamos)[^.!?\n]{0,25}apela|\bwe (?!do not|don'?t)(do|handle|offer|prepare|can help with)[^.!?\n]{0,20}appeal/i.test(respuesta))) return { respuesta: NO_APELA(en), cambio: 'iba a decir que hacemos apelaciones' };
   if (PIDE_DOCS.test(respuesta) || LISTA_DOCS.test(respuesta)) motivo = 'iba a pedir requisitos o documentos';
   else if (MANDA_FUERA.test(respuesta) && !/no somos abogados/i.test(respuesta)) motivo = 'iba a mandar al cliente a otra oficina';
   else if (DICE_NO.test(respuesta) && !TEMA_NO.test(ultimos)) motivo = 'iba a decir que no hacemos algo que quizá sí hacemos';
