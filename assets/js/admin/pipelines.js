@@ -24,7 +24,7 @@
       ['cerrado', 'Cerrado', 'Pagó y firmó: pasa solo a III · Crédito (Disputa, ronda 1)', 'i-check', 'manual'],
       ['excluido', 'Excluido', 'No respondió o no quiere el servicio. Recibe la promoción mensual si está activa', 'i-x', 'manual']
     ] },
-    servicios: { n: 'II · Ventas Servicios', sub: 'Taxes, LLC, inmigración, notaría y los demás servicios, del lead al caso abierto', etapas: [
+    servicios: { n: 'II · Ventas Servicios', sub: 'LLC, inmigración, notaría y los demás servicios (taxes tiene su propio pipeline), del lead al caso abierto', etapas: [
       ['lead', 'Lead nuevo', 'Todo lead entra aquí. Falta saber su nombre y el servicio', 'i-inbox', 'manual'],
       ['conversando', 'En conversación', 'Ya sabemos el servicio: la conversación sigue a mano', 'i-message', 'manual'],
       ['cotizacion', 'Cotización enviada', 'Le mandamos el precio. Si no contesta en 24 h pasa solo a seguimiento', 'i-send', 'manual'],
@@ -32,6 +32,18 @@
       ['pago_inicial', 'Pago inicial', 'Aceptó: recordatorios del pago inicial (días 2 y 5)', 'i-dollar', 'auto'],
       ['documentos', 'Documentos', 'Pagó: formulario y documentos', 'i-file', 'auto'],
       ['ganado', 'Ganado', 'Se abre solo su caso en Casos', 'i-check', 'manual'],
+      ['perdido', 'Perdido', 'Con motivo: precio, no respondió, lo hizo con otro, no califica u otro', 'i-x', 'manual']
+    ] },
+    taxes: { n: 'IV · Taxes', sub: 'Declaraciones de impuestos, del lead a la declaración aceptada por el IRS', etapas: [
+      ['lead', 'Lead nuevo', 'Falta el nombre y saber qué tipo de declaración es', 'i-inbox', 'manual'],
+      ['conversando', 'En conversación', 'Ya sabemos si es W-2, 1099 o negocio, y si es individual o con familia', 'i-message', 'manual'],
+      ['docs_solicitados', 'Documentos solicitados', 'Ya se le mandó la lista de lo que tiene que enviar', 'i-file', 'manual'],
+      ['docs_recibidos', 'Documentos recibidos', 'Todo completo para preparar. Aquí se abre solo su caso de taxes', 'i-check', 'manual'],
+      ['cotizacion_pago', 'Cotización y pago', 'Precio confirmado y depósito o pago acordado. Al enviarle la factura pasa sola aquí', 'i-dollar', 'manual'],
+      ['preparacion', 'En preparación', 'Estamos preparando la declaración. Al pagar pasa sola aquí', 'i-edit', 'manual'],
+      ['revision_firma', 'Revisión y firma', 'El cliente revisa y firma la autorización (8879)', 'i-send', 'manual'],
+      ['enviada_irs', 'Enviada al IRS', 'Esperando que el IRS la acepte', 'i-clock', 'manual'],
+      ['ganado', 'Aceptada / Ganado', 'El IRS la aceptó: su caso queda completado', 'i-party', 'manual'],
       ['perdido', 'Perdido', 'Con motivo: precio, no respondió, lo hizo con otro, no califica u otro', 'i-x', 'manual']
     ] },
     credito: { n: 'III · Crédito', sub: 'Reparación de crédito, de la primera disputa al graduado', etapas: [
@@ -51,7 +63,7 @@
   // Motivos de «Perdido» en Ventas Servicios (obligatorio)
   var MOTIVOS_SRV = ['precio', 'no_respondio', 'con_otro', 'no_califica', 'otra'];
   // Etapa a la que se pierde cada pipeline
-  var FIN_MAL = { venta: 'excluido', servicios: 'perdido' };
+  var FIN_MAL = { venta: 'excluido', servicios: 'perdido', taxes: 'perdido' };
   function serviciosNoCredito() { return A.serviciosVisibles().filter(function (k) { return k !== 'credito'; }); }
   var TIPO_ALIADO = { realtor: 'Realtor', loan_officer: 'Loan officer', otro: 'Otro aliado' };
   function leer(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -115,7 +127,7 @@
 
   function pintarTabs() {
     ui.tabs.innerHTML = ''; ui.acts.innerHTML = '';
-    [['venta', 'I · Ventas Crédito'], ['servicios', 'II · Ventas Servicios'], ['credito', 'III · Crédito'], ['reporte', 'Reporte'], ['aliados', 'Aliados'], ['auto', 'Mensajes y reglas']].forEach(function (t) {
+    [['venta', 'I · Ventas Crédito'], ['servicios', 'II · Ventas Servicios'], ['taxes', 'IV · Taxes'], ['credito', 'III · Crédito'], ['reporte', 'Reporte'], ['aliados', 'Aliados'], ['auto', 'Mensajes y reglas']].forEach(function (t) {
       ui.tabs.appendChild(el('button', { type: 'button', class: 'tab' + (st.tab === t[0] ? ' on' : ''), onclick: function () { st.tab = t[0]; history.replaceState(null, '', '#/pipelines/' + t[0]); pintarTabs(); } }, [t[1]]));
     });
     ui.body.innerHTML = '';
@@ -340,6 +352,20 @@
   // [texto, cambios a guardar (o función que los calcula), mensaje]
   function accionesDe(o, cfg) {
     var sc = Number(cfg.estrategia_sin_cambios) || 3;
+    if (o.pipeline === 'taxes') {
+      var T = {
+        lead: [['Ya sé qué declaración es → en conversación', { etapa: 'conversando' }]],
+        conversando: [['Le mandé la lista → documentos solicitados', { etapa: 'docs_solicitados' }]],
+        docs_solicitados: [['Mandó todo → documentos recibidos', { etapa: 'docs_recibidos' }]],
+        docs_recibidos: [['Precio confirmado → cotización y pago', { etapa: 'cotizacion_pago' }]],
+        cotizacion_pago: [['Pagó o dejó depósito → en preparación', { etapa: 'preparacion' }]],
+        preparacion: [['Lista → revisión y firma (8879)', { etapa: 'revision_firma' }]],
+        revision_firma: [['Firmó → enviada al IRS', { etapa: 'enviada_irs' }]],
+        enviada_irs: [['El IRS la aceptó → Ganado', { etapa: 'ganado' }]],
+        perdido: [['Retomar conversación', { etapa: 'conversando' }]]
+      };
+      return o.estado === 'abierta' || o.etapa === 'perdido' ? (T[o.etapa] || []) : [];
+    }
     if (o.pipeline === 'servicios') {
       var S = {
         lead: [['Ya sé el servicio → en conversación', { etapa: 'conversando' }]],
@@ -438,11 +464,12 @@
       campo('nombre', 'Nombre', inp('nombre')), campo('telefono', 'Teléfono', inp('telefono', 'tel')), campo('email', 'Email', inp('email', 'email')),
       o.pipeline === 'credito' ? campo('ciclo', 'Ronda', sel('ciclo', Array.apply(null, Array(Math.max(12, o.ciclo || 1))).map(function (x, i) { return [String(i + 1), 'Ronda ' + (i + 1)]; })))
         : o.pipeline === 'servicios' ? campo('servicio', 'Servicio', sel('servicio', serviciosNoCredito().map(function (k) { return [k, A.SERVICIOS[k].label]; })
-          .concat(['lead', 'conversando'].indexOf(o.etapa) !== -1 ? [['credito', 'Crédito → pasa a I · Ventas Crédito']] : []), 'Sin definir')) : null,
+          .concat(['lead', 'conversando'].indexOf(o.etapa) !== -1 ? [['credito', 'Crédito → pasa a I · Ventas Crédito']] : []), 'Sin definir'))
+        : o.pipeline === 'taxes' ? el('label', { class: 'fi-campo' }, [el('span', { text: 'Servicio' }), el('input', { class: 'input sm', value: 'Taxes', disabled: true })]) : null,
       campo('origen', 'Origen del lead', sel('origen', Object.keys(A.ORIGENES).map(function (k) { return [k, A.ORIGENES[k]]; }), 'Sin definir')),
       campo('aliado_id', 'Referido por (aliado)', sel('aliado_id', aliados.map(function (a) { return [a.id, a.nombre + ' · ' + TIPO_ALIADO[a.tipo]]; }), 'Ninguno')),
       campo('valor', 'Valor de la propuesta (USD)', inp('valor', 'number')),
-      campo('objecion', o.pipeline === 'servicios' ? 'Motivo / objeción' : 'Objeción', sel('objecion', Object.keys(OBJECIONES).map(function (k) { return [k, OBJECIONES[k]]; }), 'Ninguna')),
+      campo('objecion', o.pipeline === 'servicios' || o.pipeline === 'taxes' ? 'Motivo / objeción' : 'Objeción', sel('objecion', Object.keys(OBJECIONES).map(function (k) { return [k, OBJECIONES[k]]; }), 'Ninguna')),
       campo('asignado_a', 'Responsable', sel('asignado_a', equipo.map(function (m) { return [m.user_id, m.nombre || m.email]; }), 'Sin asignar'))
     ]));
     cuerpo.push(el('label', { class: 'fi-campo', style: 'margin-top:12px' }, [el('span', { text: 'Notas' }), (f.notas = el('textarea', { class: 'input', rows: 3, maxlength: 4000 }))]));
@@ -468,8 +495,8 @@
         if (r.error) { A.toast('No se pudo cambiar.', 'error'); return; }
         A.cerrarDrawer(); A.toast(o.pausada ? 'Mensajes activados.' : 'Tarjeta en pausa: no le saldrán mensajes automáticos.'); alCambiar();
       } }, [A.icon(o.pausada ? 'i-send' : 'i-clock'), el('span', { text: o.pausada ? 'Activar mensajes' : 'Pausar mensajes' })]));
-      if (o.pipeline === 'venta' || o.pipeline === 'servicios') pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { transferir(o, cfg, alCambiar); } }, [A.icon('i-refresh'), el('span', { text: 'Pasar a ' + PIPES[o.pipeline === 'venta' ? 'servicios' : 'venta'].n })]));
-      pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { perder(o, f.objecion.value, alCambiar); } }, [A.icon('i-x'), el('span', { text: o.pipeline === 'venta' ? 'Excluir' : o.pipeline === 'servicios' ? 'Perdido' : 'Cancelar servicio' })]));
+      if (o.pipeline === 'venta' || o.pipeline === 'servicios' || o.pipeline === 'taxes') pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { transferir(o, cfg, alCambiar); } }, [A.icon('i-refresh'), el('span', { text: 'Pasar a otro pipeline' })]));
+      pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: function () { perder(o, f.objecion.value, alCambiar); } }, [A.icon('i-x'), el('span', { text: o.pipeline === 'venta' ? 'Excluir' : o.pipeline === 'servicios' || o.pipeline === 'taxes' ? 'Perdido' : 'Cancelar servicio' })]));
     } else if (o.pipeline === 'credito' && o.estado === 'perdida') {
       pie.push(el('button', { class: 'btn btn-ghost', type: 'button', onclick: async function () { await sb.from('oportunidades').update({ estado: 'abierta' }).eq('id', o.id); A.cerrarDrawer(); A.toast('Tarjeta reabierta.'); alCambiar(); } }, [A.icon('i-refresh'), el('span', { text: 'Reabrir' })]));
     }
@@ -499,15 +526,24 @@
   /* Pasar una tarjeta al otro pipeline de ventas (cuando el lead entró en el que no le toca).
      Se lleva su historia y se coloca en la etapa equivalente; antes de mover se pregunta por los mensajes. */
   var A_SERVICIOS = { lead: 'lead', conversando: 'conversando', sin_respuesta: 'conversando', info_sin_respuesta: 'conversando', seguimiento: 'conversando', llamada: 'conversando', no_show: 'conversando', analisis: 'cotizacion', propuesta: 'cotizacion', pago: 'pago_inicial', contrato: 'documentos' };
-  var A_VENTA = { lead: 'lead', conversando: 'conversando', cotizacion: 'propuesta', seguimiento_cot: 'propuesta', pago_inicial: 'pago', documentos: 'contrato' };
+  var A_VENTA = { lead: 'lead', conversando: 'conversando', cotizacion: 'propuesta', seguimiento_cot: 'propuesta', pago_inicial: 'pago', documentos: 'contrato', docs_solicitados: 'conversando', docs_recibidos: 'analisis', cotizacion_pago: 'propuesta' };
+  var A_TAXES = { lead: 'lead', conversando: 'conversando', cotizacion: 'cotizacion_pago', seguimiento_cot: 'cotizacion_pago', pago_inicial: 'cotizacion_pago', documentos: 'docs_solicitados', analisis: 'conversando', propuesta: 'cotizacion_pago', pago: 'cotizacion_pago', contrato: 'docs_solicitados' };
+  var A_SERV2 = { docs_solicitados: 'documentos', docs_recibidos: 'documentos', cotizacion_pago: 'cotizacion', preparacion: 'documentos', revision_firma: 'documentos', enviada_irs: 'documentos' };
+  // Primero se elige a qué pipeline va; luego la etapa (y el servicio si va a Ventas Servicios)
   function transferir(o, cfg, alCambiar) {
-    var destino = o.pipeline === 'venta' ? 'servicios' : 'venta';
-    var fin = { venta: ['cerrado', 'excluido'], servicios: ['ganado', 'perdido'] }[destino];
+    var otros = ['venta', 'servicios', 'taxes'].filter(function (p) { return p !== o.pipeline; });
+    var destino = o.pipeline === 'servicios' ? (o.servicio === 'taxes' ? 'taxes' : 'venta') : 'servicios';
+    A.modal({ titulo: 'Pasar a otro pipeline', ok: 'Continuar',
+      campos: [{ k: 'destino', label: '¿A qué pipeline?', type: 'select', value: destino, full: true, options: otros.map(function (p) { return [p, PIPES[p].n]; }) }],
+      guardar: function (d) { setTimeout(function () { transferirA(o, d.destino, cfg, alCambiar); }, 50); return true; } });
+  }
+  function transferirA(o, destino, cfg, alCambiar) {
+    var fin = { venta: ['cerrado', 'excluido'], servicios: ['ganado', 'perdido'], taxes: ['ganado', 'perdido'] }[destino];
     var etapas = PIPES[destino].etapas.filter(function (e) { return fin.indexOf(e[0]) === -1; });
-    var def = (destino === 'servicios' ? A_SERVICIOS : A_VENTA)[o.etapa] || 'conversando';
+    var def = (destino === 'servicios' ? Object.assign({}, A_SERVICIOS, A_SERV2) : destino === 'taxes' ? A_TAXES : A_VENTA)[o.etapa] || 'conversando';
     var campos = [{ k: 'etapa', label: 'Etapa en ' + PIPES[destino].n, type: 'select', value: def, options: etapas.map(function (e, i) { return [e[0], (i + 1) + '. ' + e[1]]; }) }];
     if (destino === 'servicios') campos.push({ k: 'servicio', label: '¿Qué servicio necesita?', type: 'select', value: o.servicio && o.servicio !== 'credito' ? o.servicio : '',
-      options: [['', 'Elige el servicio…']].concat(serviciosNoCredito().map(function (k) { return [k, A.SERVICIOS[k].label]; })) });
+      options: [['', 'Elige el servicio…']].concat(serviciosNoCredito().filter(function (k) { return k !== 'taxes'; }).map(function (k) { return [k, A.SERVICIOS[k].label]; })) });
     A.modal({
       titulo: 'Pasar a ' + PIPES[destino].n, ok: 'Continuar', campos: campos,
       extra: el('p', { class: 'muted', text: (o.nombre || 'La tarjeta') + ' sale de ' + PIPES[o.pipeline].n + ' (' + nombreEtapa(o.pipeline, o.etapa) + ') y se lleva sus notas, chat y responsable. Los mensajes pendientes de la etapa anterior se cancelan.' }),
@@ -515,7 +551,7 @@
         if (destino === 'servicios' && !d.servicio) { A.msg(aviso, 'Elige el servicio.'); return false; }
         if (d.etapa !== 'lead' && !(o.nombre || '').trim()) { A.msg(aviso, 'Primero escribe el nombre del cliente en la tarjeta.'); return false; }
         setTimeout(async function () {
-          var camb = { pipeline: destino, etapa: d.etapa, servicio: destino === 'venta' ? 'credito' : d.servicio,
+          var camb = { pipeline: destino, etapa: d.etapa, servicio: destino === 'venta' ? 'credito' : destino === 'taxes' ? 'taxes' : d.servicio,
             notas: left((o.notas ? o.notas + '\n' : '') + 'Pasada desde ' + PIPES[o.pipeline].n + ' (' + nombreEtapa(o.pipeline, o.etapa) + ') el ' + new Date().toLocaleDateString('es-US') + '.', 4000) };
           camb = await preguntarEnvio(o, camb, cfg);
           if (!camb) return;
@@ -556,7 +592,7 @@
     A.limpiarClientes(); A.cerrarDrawer(); A.toast('Cliente creado.', 'ok'); alCambiar();
   }
   function perder(o, objecion, alCambiar) {
-    var venta = o.pipeline === 'venta', srv = o.pipeline === 'servicios';
+    var venta = o.pipeline === 'venta', srv = o.pipeline === 'servicios' || o.pipeline === 'taxes';
     var motivos = srv ? MOTIVOS_SRV : Object.keys(OBJECIONES);
     A.modal({
       titulo: venta ? 'Pasar a Excluido' : srv ? 'Pasar a Perdido' : 'Cancelar el servicio', ok: venta ? 'Excluir' : srv ? 'Marcar perdido' : 'Cancelar servicio',
@@ -608,10 +644,10 @@
     var m = A.modal({
       titulo: fijo ? 'Colocar en fase · ' + A.nombreDe(fijo) : 'Agregar clientes del CRM', ok: 'Colocar',
       campos: [
-        { k: 'pipeline', label: 'Pipeline', type: 'select', value: pipe0, options: [['venta', PIPES.venta.n], ['servicios', PIPES.servicios.n], ['credito', PIPES.credito.n]] },
+        { k: 'pipeline', label: 'Pipeline', type: 'select', value: pipe0, options: [['venta', PIPES.venta.n], ['servicios', PIPES.servicios.n], ['taxes', PIPES.taxes.n], ['credito', PIPES.credito.n]] },
         { k: 'etapa', label: 'Etapa en la que va', type: 'select', options: [] },
         { k: 'ciclo', label: 'Ronda', type: 'select', value: '1', options: Array.apply(null, Array(12)).map(function (x, i) { return [String(i + 1), 'Ronda ' + (i + 1)]; }) },
-        { k: 'servicio', label: 'Servicio', type: 'select', options: serviciosNoCredito().map(function (k) { return [k, A.SERVICIOS[k].label]; }) },
+        { k: 'servicio', label: 'Servicio', type: 'select', options: serviciosNoCredito().filter(function (k) { return k !== 'taxes'; }).map(function (k) { return [k, A.SERVICIOS[k].label]; }) },
         { k: 'dia', label: 'Día dentro de la etapa', type: 'number', value: '1', min: '1', step: '1' },
         { k: 'valor', label: 'Valor (USD, opcional)', type: 'number', min: '0', step: '0.01' }
       ],
@@ -625,7 +661,7 @@
         var p = d.pipeline, fallos = [];
         for (var i = 0; i < ids.length; i++) {
           var r = await sb.rpc('pipeline_colocar', { p_cliente: ids[i], p_pipeline: p, p_etapa: d.etapa, p_ciclo: p === 'credito' ? Number(d.ciclo) || 1 : 1,
-            p_servicio: p === 'servicios' ? d.servicio : 'credito', p_valor: p === 'credito' ? null : d.valor, p_pausada: pausa.checked, p_dia: dia });
+            p_servicio: p === 'servicios' ? d.servicio : p === 'taxes' ? 'taxes' : 'credito', p_valor: p === 'credito' ? null : d.valor, p_pausada: pausa.checked, p_dia: dia });
           if (r.error) { var c = clientes.filter(function (x) { return x.id === ids[i]; })[0]; fallos.push(c ? A.nombreDe(c) : ids[i]); }
         }
         if (fallos.length === ids.length) { A.msg(aviso, 'No se pudo colocar' + (fallos.length > 1 ? ' a ninguno.' : '.')); return false; }
@@ -695,7 +731,7 @@
         var sig = (e.pasos || []).filter(function (x) { return dia === 1 ? Number(x.h) >= 0 : Number(x.h) > ya; }).sort(function (a, b) { return a.h - b.h; })[0];
         if (!sig) txt = 'En el día ' + dia + ' ya pasaron todos los mensajes de esta etapa: no le sale ninguno.';
         else {
-          var srv = p === 'servicios' ? I.servicio.value : 'credito', ronda = p === 'credito' ? Number(I.ciclo.value) || 1 : 1;
+          var srv = p === 'servicios' ? I.servicio.value : p === 'taxes' ? 'taxes' : 'credito', ronda = p === 'credito' ? Number(I.ciclo.value) || 1 : 1;
           var t = (I.etapa.value === 'espera' && ronda > 1 && sig.texto_n) || (sig.textos && sig.textos[srv]) || sig.texto || '';
           var uno = Object.keys(elegidos).length === 1 ? clientes.filter(function (c) { return elegidos[c.id]; })[0] : null;
           t = t.replace(/\{nombre\}/g, uno ? (uno.nombre || '').split(' ')[0] : '{nombre}').replace(/\{ronda\}/g, String(ronda)).replace(/\{servicio\}/g, SRV_TXT[srv] || 'trámite');
@@ -779,7 +815,7 @@
   };
 
   function nuevoLead(pipe, alGuardar) {
-    var srvs = pipe === 'venta' ? ['credito'] : serviciosNoCredito();
+    var srvs = pipe === 'venta' ? ['credito'] : serviciosNoCredito().filter(function (k) { return k !== 'taxes'; });
     aliadosCache().then(function (aliados) {
       A.modal({
         titulo: 'Nuevo lead · ' + PIPES[pipe].n, ok: 'Crear',
@@ -796,6 +832,7 @@
           if (!d.aliado_id) d.aliado_id = null;
           // Crédito entra a Ventas Crédito; con servicio va a «En conversación»; sin servicio, a «Lead nuevo»
           if (pipe === 'venta') { d.pipeline = 'venta'; d.servicio = 'credito'; d.etapa = 'conversando'; }
+          else if (pipe === 'taxes') { d.pipeline = 'taxes'; d.servicio = 'taxes'; d.etapa = 'conversando'; }
           else { d.pipeline = 'servicios'; d.etapa = d.servicio ? 'conversando' : 'lead'; }
           var r = await sb.from('oportunidades').insert(d);
           if (r.error) { A.msg(aviso, /^Ya existe/.test(r.error.message || '') ? r.error.message : 'No se pudo crear el lead.'); return false; }
@@ -808,7 +845,7 @@
   /* ---------- Reporte: por origen, por objeción y por aliado ---------- */
   async function reporte(box) {
     var mes = el('input', { class: 'input sm', type: 'month', value: st.mes, 'aria-label': 'Mes', style: 'flex:0 0 200px' });
-    var cual = el('select', { class: 'input sm', 'aria-label': 'Pipeline', style: 'flex:0 0 220px' }, [['', 'Ventas: crédito y servicios'], ['venta', PIPES.venta.n], ['servicios', PIPES.servicios.n]].map(function (x) { return el('option', { value: x[0], text: x[1] }); }));
+    var cual = el('select', { class: 'input sm', 'aria-label': 'Pipeline', style: 'flex:0 0 220px' }, [['', 'Ventas: crédito, servicios y taxes'], ['venta', PIPES.venta.n], ['servicios', PIPES.servicios.n], ['taxes', PIPES.taxes.n]].map(function (x) { return el('option', { value: x[0], text: x[1] }); }));
     cual.value = st.repPipe || '';
     cual.addEventListener('change', function () { st.repPipe = cual.value; cargar(); });
     var cuerpo = el('div');
@@ -818,9 +855,9 @@
     async function cargar() {
       cuerpo.innerHTML = '';
       var ini = st.mes + '-01', fin = new Date(ini + 'T12:00:00'); fin.setMonth(fin.getMonth() + 1);
-      var r = await Promise.all([sb.from('oportunidades').select('*').in('pipeline', st.repPipe ? [st.repPipe] : ['venta', 'servicios']).gte('created_at', ini).lt('created_at', fin.toISOString().slice(0, 10)).limit(5000), aliadosCache()]);
+      var r = await Promise.all([sb.from('oportunidades').select('*').in('pipeline', st.repPipe ? [st.repPipe] : ['venta', 'servicios', 'taxes']).gte('created_at', ini).lt('created_at', fin.toISOString().slice(0, 10)).limit(5000), aliadosCache()]);
       var ops = r[0].data || [], ali = {}; (r[1] || []).forEach(function (a) { ali[a.id] = a; });
-      var cerro = function (o) { return o.estado === 'ganada' || ['contrato', 'cerrado', 'documentos', 'ganado'].indexOf(o.etapa) !== -1; };
+      var cerro = function (o) { return o.estado === 'ganada' || ['contrato', 'cerrado', 'documentos', 'ganado', 'preparacion', 'revision_firma', 'enviada_irs'].indexOf(o.etapa) !== -1; };
       function tablaPor(clave, nombreDe, titulo) {
         var g = {};
         ops.forEach(function (o) { var k = o[clave] || '—'; var x = g[k] = g[k] || { n: 0, cerro: 0, perdida: 0, valor: 0, ganado: 0 }; x.n++; if (cerro(o)) { x.cerro++; x.ganado += Number(o.valor || 0); } if (o.estado === 'perdida') x.perdida++; x.valor += Number(o.valor || 0); });
@@ -869,7 +906,7 @@
       if (!als.length) { lista.appendChild(el('div', { class: 'empty' }, [el('b', { text: 'Aún no hay aliados' }), 'Agrega a los realtors y loan officers con los que trabajas.'])); return; }
       als.forEach(function (a) {
         var suyos = ops.filter(function (o) { return o.aliado_id === a.id; });
-        var activos = suyos.filter(function (o) { return o.pipeline === 'credito' || o.estado === 'ganada' || ['contrato', 'cerrado', 'documentos', 'ganado'].indexOf(o.etapa) !== -1; });
+        var activos = suyos.filter(function (o) { return o.pipeline === 'credito' || o.estado === 'ganada' || ['contrato', 'cerrado', 'documentos', 'ganado', 'preparacion', 'revision_firma', 'enviada_irs'].indexOf(o.etapa) !== -1; });
         lista.appendChild(el('div', { class: 'card pl-aliado' }, [
           el('div', { class: 'card-h' }, [el('div', null, [el('h3', { class: 't', text: a.nombre }), el('div', { class: 'muted', text: [TIPO_ALIADO[a.tipo], a.empresa].filter(Boolean).join(' · ') })]),
             el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: function () { editarAliado(a, recargar); } })]),
@@ -1032,7 +1069,7 @@
       Object.keys(tarjetasP).forEach(function (k) { tarjetasP[k].hidden = k !== p; });
       tabsP.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-p') === p); b.setAttribute('aria-pressed', b.getAttribute('data-p') === p ? 'true' : 'false'); });
     }
-    ['venta', 'servicios', 'credito'].forEach(function (p) {
+    ['venta', 'servicios', 'taxes', 'credito'].forEach(function (p) {
       tabsP.appendChild(el('button', { type: 'button', class: 'pl-vista', 'data-p': p, onclick: function () { verP(p); } }, [el('span', { text: PIPES[p].n })]));
       var cfgP = cfg[p] = cfg[p] || {};
       var card = el('div', { class: 'card', style: 'margin-top:10px' }, [el('h3', { class: 't', text: PIPES[p].n + ' · ' + PIPES[p].sub })]);

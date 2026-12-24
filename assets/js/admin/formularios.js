@@ -503,8 +503,10 @@
     else if (A.puede('clientes')) pie.push(el('button', { class: 'btn btn-dark', type: 'button', onclick: function () { aCliente(x, f, recargar); } }, [A.icon('i-user-plus'), el('span', { text: 'Convertir en cliente' })]));
     if (x.telefono) pie.push(el('a', { class: 'btn btn-ghost', href: A.wa(x.telefono, 'Hola ' + (x.nombre || '') + ', te escribe AVA Multiservices. Recibimos tu formulario «' + (f.titulo || '') + '».'), target: '_blank', rel: 'noopener' }, [A.icon('i-whatsapp'), el('span', { text: 'WhatsApp' })]));
     pie.push(el('button', { class: 'link-btn danger', type: 'button', text: 'Eliminar respuesta y archivos', onclick: async function () {
-      if (!confirm(x.cliente_id ? '¿Eliminar esta respuesta? Las copias de sus archivos se quedan en la ficha del cliente.' : '¿Eliminar esta respuesta y sus archivos? Esta acción no se puede deshacer.')) return;
+      if (!confirm(x.cliente_id ? '¿Eliminar esta respuesta? Sus archivos se quedan en los documentos de la ficha del cliente.' : '¿Eliminar esta respuesta y sus archivos? Esta acción no se puede deshacer.')) return;
       var paths = (x.archivos || []).map(function (a) { return a.path; }).filter(Boolean);
+      // Los archivos que ya están en los documentos del cliente se quedan (el formulario los liga solos)
+      if (paths.length) { var usados = await sb.from('documentos').select('path').in('path', paths); var en = {}; (usados.data || []).forEach(function (d) { en[d.path] = true; }); paths = paths.filter(function (p) { return !en[p]; }); }
       if (paths.length) await sb.storage.from(BUCKET).remove(paths);
       var d = await sb.from('formulario_respuestas').delete().eq('id', x.id);
       if (d.error) { A.msg(aviso, 'No se pudo eliminar.'); return; }
