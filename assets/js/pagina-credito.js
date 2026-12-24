@@ -82,6 +82,13 @@
     var tel = String(q.telefono || '').replace(/\D/g, ''); if (tel.length === 10) tel = '1' + tel;
     if (tel) { $('pregunta').href = 'https://wa.me/' + tel + '?text=' + encodeURIComponent(ronda ? 'Hola, ya vi los resultados de mi ronda.' : 'Hola, ya vi mi análisis de crédito y tengo una pregunta.'); $('pregunta').hidden = false; }
     $('cargando').hidden = true; doc.hidden = false; $('acciones').hidden = false;
+    // Vista del equipo (enlace «Ver» del CRM): botón para editar esta página. El cliente nunca lo ve.
+    if (qs.get('equipo')) {
+      var ed = n('a', 'pc-editar', '✏️ Editar esta página');
+      ed.href = '../admin/#/paginas-credito/editar/' + encodeURIComponent(token);
+      var bar = n('div', 'pc-equipo', null, [n('span', null, 'Vista del equipo: el cliente no ve esta barra.'), ed]);
+      document.body.insertBefore(bar, document.body.firstChild);
+    }
   }).catch(noValido);
 
   /* ---------- Análisis inicial ---------- */

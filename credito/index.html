@@ -163,7 +163,11 @@
       .pc-hola { font-size: 19px; }
     }
     @media print { body { background: #fff; } .p-top, .p-foot, .p-actions { display: none !important; } .p-card { box-shadow: none; padding: 0; } .pc-num div, .pc-sig { background: #fff; color: #000; border: 1px solid #000; } }
-  </style>
+      .pc-equipo { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 16px; background: #2A2A2A; color: #fff; font: 600 13px Manrope, system-ui, sans-serif; }
+    .pc-editar { background: #736251; color: #fff; padding: 8px 14px; border-radius: 999px; text-decoration: none; font-weight: 700; }
+    .pc-editar:hover { background: #5e5042; }
+    @media print { .pc-equipo { display: none; } }
+</style>
 </head>
 <body>
 <header class="p-top"><div class="container">
@@ -180,6 +184,6 @@
   </div>
 </div></main>
 <footer class="p-foot">AVA Multiservices · Dallas, Texas</footer>
-<script src="../assets/js/pagina-credito.js?v=20261210x"></script>
+<script src="../assets/js/pagina-credito.js?v=20261224a"></script>
 </body>
 </html>

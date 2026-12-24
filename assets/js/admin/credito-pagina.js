@@ -29,11 +29,11 @@
           el('div', { class: 'cot-vista' + (p.vistas ? ' si' : '') }, [A.icon('i-eye', 'icon-sm'), el('span', { text: p.vistas ? 'La abrió ' + (p.vistas === 1 ? '1 vez' : p.vistas + ' veces') + ' · primera vez ' + A.hace(p.vista_at) : 'Aún no la abre' })])]),
         el('div', { class: 'disp-act' }, [
           el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
-          el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: async function () {
+          el('button', { class: 'btn btn-dark btn-sm', type: 'button', 'aria-label': 'Editar página', onclick: async function () {
             var x = await sb.from('paginas_credito').select('id,token,tipo,ronda,datos,brief').eq('id', p.id).single();
             if (x.error) { A.toast('No se pudo abrir.', 'error'); return; }
             generador(k, reportes, recargar, x.data);
-          } }),
+          } }, [A.icon('i-edit', 'icon-sm'), el('span', { text: 'Editar página' })]),
           el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar(k, p); } }),
           el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
             if (!confirm('¿Anular esta página? El enlace dejará de funcionar.')) return;
@@ -238,13 +238,28 @@
         if (!F.previos.length && !(F.an && F.an.valido)) vista.appendChild(el('p', { class: 'muted', text: 'No hay un reporte anterior para comparar: escribe los puntajes de antes o sube el análisis anterior.' }));
         if (d.puntajes_dudosos) vista.appendChild(el('div', { class: 'alert warn', text: 'Los puntajes de antes los tomé de la frase del análisis en orden TransUnion, Experian, Equifax. Revisa que estén en su buró.' }));
         var n = d.numeros;
-        vista.appendChild(el('div', { class: 'pc-num' }, [
-          numero(n.eliminados, 'registros eliminados'),
-          numero((n.negativas_antes != null ? n.negativas_antes + ' → ' : '') + n.negativas_despues, 'cuentas negativas (por buró)'),
-          numero((n.consultas_antes != null ? n.consultas_antes + ' → ' : '') + n.consultas_despues, 'consultas'),
-          n.puntos != null ? numero((n.puntos > 0 ? '+' : '') + n.puntos, 'puntos en total') : null,
-          n.deuda_eliminada ? numero(A.dinero(n.deuda_eliminada), 'deuda negativa eliminada') : null
+        vista.appendChild(el('b', { class: 'pc-sec', text: 'Tu ronda en números (puedes corregir cada cifra)' }));
+        if (n.desde_inicio) vista.appendChild(el('p', { class: 'muted', text: 'No encontré las cuentas del reporte de antes: las cifras de «antes» son las del primer reporte del cliente. Corrígelas si hace falta.' }));
+        var aviso = el('div', { class: 'alert warn', style: 'display:none' });
+        function revisarNumeros() {
+          var malo = [];
+          if (n.negativas_antes != null && Number(n.negativas_despues) > Number(n.negativas_antes)) malo.push('cuentas negativas');
+          if (n.consultas_antes != null && Number(n.consultas_despues) > Number(n.consultas_antes)) malo.push('consultas');
+          aviso.textContent = malo.length ? 'Ojo: en ' + malo.join(' y ') + ' el número de ahora es mayor que el de antes, y el cliente lo va a leer como que tiene más problemas. Revisa y corrige la cifra de antes, o déjala vacía para que solo se vea la de ahora.' : '';
+          aviso.style.display = malo.length ? '' : 'none';
+        }
+        function cifra(k, t, opc) {
+          var i = el('input', { class: 'input sm', type: 'number', min: opc && opc.neg ? null : '0', step: '1', value: n[k] == null ? '' : String(n[k]), placeholder: opc && opc.vacio ? '(no mostrar)' : '0', 'aria-label': t });
+          i.addEventListener('input', function () { n[k] = i.value === '' ? (opc && opc.vacio ? null : 0) : Number(i.value); revisarNumeros(); });
+          return el('label', { class: 'pc-cifra' }, [el('span', { text: t }), i]);
+        }
+        vista.appendChild(el('div', { class: 'pc-cifras' }, [
+          cifra('eliminados', 'Registros eliminados'),
+          cifra('negativas_antes', 'Cuentas negativas antes', { vacio: true }), cifra('negativas_despues', 'Cuentas negativas ahora'),
+          cifra('consultas_antes', 'Consultas antes', { vacio: true }), cifra('consultas_despues', 'Consultas ahora'),
+          cifra('puntos', 'Puntos que subió en total', { vacio: true, neg: true }), cifra('deuda_eliminada', 'Deuda negativa eliminada ($)')
         ]));
+        vista.appendChild(aviso); revisarNumeros();
         vista.appendChild(listaEditable('Cuentas eliminadas', d.eliminadas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'eliminadas'));
         if (d.corregidas.length) vista.appendChild(listaEditable('Cuentas que ya salen al día', d.corregidas, function (x) { return x.cuenta + ' · ' + burosTxt(x.buros); }, 'corregidas'));
         vista.appendChild(listaEditable('Consultas eliminadas', d.consultas_eliminadas, function (x) { return x.empresa + (x.fecha ? ' · ' + A.fecha(x.fecha) : '') + ' · ' + burosTxt([x.buro]); }, 'consultas_eliminadas'));
@@ -596,7 +611,7 @@
   function accionesPagina(p, recargar) {
     return el('div', { class: 'disp-act' }, [
       el('a', { class: 'mini-btn', href: urlPagina(p) + '&equipo=1', target: '_blank', rel: 'noopener', text: 'Ver' }),
-      p.estado === 'activa' && p.caso_id ? el('button', { class: 'mini-btn', type: 'button', text: 'Editar', onclick: function () { abrirGenerador(p.caso_id, p, recargar); } }) : null,
+      p.estado === 'activa' && p.caso_id ? el('button', { class: 'btn btn-dark btn-sm', type: 'button', onclick: function () { abrirGenerador(p.caso_id, p, recargar); } }, [A.icon('i-edit', 'icon-sm'), el('span', { text: 'Editar página' })]) : null,
       p.estado === 'activa' ? el('button', { class: 'mini-btn', type: 'button', text: 'Enviar', onclick: function () { enviar({ cliente_id: p.cliente_id }, p); } }) : null,
       p.estado === 'activa' ? el('button', { class: 'mini-btn', type: 'button', text: 'Anular', onclick: async function () {
         if (!confirm('¿Anular esta página? El enlace dejará de funcionar.')) return;
@@ -618,7 +633,18 @@
 
   A.vista('paginas-credito', {
     permiso: 'casos',
-    render: function (cont, partes) { if (partes && partes[0]) detalleCliente(cont, partes[0]); else listaPaginas(cont); }
+    render: function (cont, partes) {
+      // #/paginas-credito/editar/<id>: abre el editor directo (el botón «Editar» de la página del cliente vista por el equipo)
+      if (partes && partes[0] === 'editar' && partes[1]) {
+        listaPaginas(cont);
+        sb.from('paginas_credito').select('id,caso_id').or('id.eq.' + partes[1] + ',token.eq.' + partes[1]).limit(1).maybeSingle().then(function (r) {
+          if (r.data && r.data.caso_id) abrirGenerador(r.data.caso_id, r.data, function () { location.hash = '#/paginas-credito'; });
+          else A.toast('No se encontró esa página.', 'error');
+        });
+        return;
+      }
+      if (partes && partes[0]) detalleCliente(cont, partes[0]); else listaPaginas(cont);
+    }
   });
 
   function listaPaginas(cont) {

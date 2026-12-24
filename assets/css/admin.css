@@ -2670,3 +2670,7 @@ html[data-tema="mono"] .gu-op-nueva { background: #0b0b0b; }
 .sp-record .btn { margin-left: auto; }
 .sp-frase { margin: 6px 0 0; font-size: 14px; color: var(--muted, #6b6b6b); font-style: italic; max-width: 560px; }
 .pc-sec { display: block; margin: 14px 0 4px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.pc-cifras { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 6px 0 10px; }
+.pc-cifra { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 12px; background: var(--stone-50); }
+.pc-cifra span { font-size: 12px; color: var(--muted); }
+.pc-cifra .input { font-weight: 700; }

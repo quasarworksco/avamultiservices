@@ -543,7 +543,8 @@
       if (!antes && crc.puntajes_antes) out.antes.puntajes = crc.puntajes_antes;
     }
     // «Antes» puede ser un reporte 3B completo o lo que se leyó del análisis anterior (PDF de AVA)
-    var det = !!(antes && (antes.cuentas || antes.negativas_lista));
+    // Solo hay «antes» si de verdad se leyeron sus cuentas (una lista vacía de un PDF mal leído no cuenta como 0)
+    var det = !!(antes && (antes.cuentas || (antes.negativas_lista && antes.negativas_lista.length)));
     var negAntes = !det ? [] : antes.cuentas ? negativasDe(antes) : antes.negativas_lista, negDesp = negativasDe(despues);
     var consAntes = !det ? null : antes.cuentas ? (antes.consultas || []).length : (antes.consultas_lista && antes.consultas_lista.length ? antes.consultas_lista.length : antes.total_consultas);
     var regs = function (lista) { return lista.reduce(function (a, c) { return a + c.buros.length; }, 0); };
@@ -572,6 +573,12 @@
       var negIni = negativasDe(inicial);
       out.inicio = { fecha: inicial.fecha_reporte || inicial.fecha || null, puntajes: inicial.puntajes,
         negativas: regs(negIni), cuentas: negIni.length, consultas: (inicial.consultas || []).length };
+    }
+    // Sin «antes» confiable se compara contra el primer reporte del cliente, nunca contra 0
+    if (out.numeros.negativas_antes == null && out.inicio) {
+      out.numeros.negativas_antes = out.inicio.negativas; out.numeros.cuentas_antes = out.inicio.cuentas;
+      if (out.numeros.consultas_antes == null) out.numeros.consultas_antes = out.inicio.consultas;
+      out.numeros.desde_inicio = true;
     }
     out.errores_pendientes = erroresDe(despues);
     out.pendientes = negDesp;
